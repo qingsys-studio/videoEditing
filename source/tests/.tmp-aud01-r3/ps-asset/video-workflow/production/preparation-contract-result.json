@@ -1,0 +1,18 @@
+﻿{
+    "music_pass":  "PASS",
+    "contract_preparation_status":  "CONTRACT_READY",
+    "verdict":  "PASS",
+    "final_delivery_gate_note":  "U3 closeout not invoked; CONTRACT_READY is not FINAL_ARTIFACT_GATE PASS",
+    "final_delivery_gate_status":  "NOT_RUN",
+    "contract_path":  "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r3\\ps-asset\\video-workflow\\production\\final-render-contract.json",
+    "build_exit_code":  0,
+    "render_input_wav":  "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r3\\ps-asset\\video-workflow\\production\\derived-music-bed.wav",
+    "final_artifact_path":  "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r3\\ps-asset\\output\\native-u2_V1.mp4",
+    "completed_at":  "2026-10-21T17:50:09.9274100+08:00",
+    "render_preparation_contract":  "PASS",
+    "errors":  [
+
+               ],
+    "render_input_sha256":  "37120316a8afcc4501f761b4b6bb92767c033f96c17bbb9c66b6b7fdb07f6bcf",
+    "gate":  "RENDER_PREPARATION_CONTRACT"
+}

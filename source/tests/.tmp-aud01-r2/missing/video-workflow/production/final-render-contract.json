@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "deliver_authority": "final_mp4_burned",
+  "renderer_route": "native_drt",
+  "render_source_timeline": "Production Timeline",
+  "clean_master_path": null,
+  "final_artifact_path": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\missing\\output\\native-u2_V1.mp4",
+  "subtitle_materialization": "native_drt_burnin",
+  "burnin_method": "resolve_export_burn_in",
+  "resolve_subtitle_export_mode": "burn_into_video",
+  "sidecar_subtitle_paths": [],
+  "expected_resolution": {
+    "width": 1080,
+    "height": 1920
+  },
+  "expected_fps": 24.0,
+  "expected_duration_seconds": null,
+  "canonical_subtitle_cues_path": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\missing\\video-workflow\\production\\canonical-subtitle-cues.json"
+}

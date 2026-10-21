@@ -1,0 +1,128 @@
+{
+  "schema_version": 1,
+  "pipeline_id": "subtitle.authority_alignment_v1",
+  "meta": {
+    "schema_version": 1,
+    "pipeline_id": "subtitle.authority_alignment_v1",
+    "text_authority": "frozen_script",
+    "script_source_path": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-vid01-r2\\video-workflow\\production\\frozen.txt",
+    "alignment": {
+      "alignment_method": "needleman_wunsch_monotonic_v1",
+      "coverage": 0.9,
+      "blocked": false,
+      "block_reason": null,
+      "spans": [
+        {
+          "script_start": 0,
+          "script_end": 5,
+          "text": "你好世界。",
+          "audio_start": 0.0,
+          "audio_end": 2.0460000000000003,
+          "confidence": 0.92,
+          "source_asr_cue_ids": [
+            "w0001",
+            "w0002"
+          ],
+          "alignment_method": "needleman_wunsch_monotonic_v1",
+          "low_confidence": true
+        },
+        {
+          "script_start": 5,
+          "script_end": 10,
+          "text": "最后一句。",
+          "audio_start": 2.728,
+          "audio_end": 4.418,
+          "confidence": 0.97,
+          "source_asr_cue_ids": [
+            "w0003"
+          ],
+          "alignment_method": "needleman_wunsch_monotonic_v1",
+          "low_confidence": false
+        }
+      ],
+      "low_confidence_spans": [
+        {
+          "script_start": 0,
+          "script_end": 5,
+          "text": "你好世界。",
+          "audio_start": 0.0,
+          "audio_end": 2.0460000000000003,
+          "confidence": 0.92,
+          "source_asr_cue_ids": [
+            "w0001",
+            "w0002"
+          ],
+          "alignment_method": "needleman_wunsch_monotonic_v1",
+          "low_confidence": true
+        }
+      ]
+    },
+    "status": "OK",
+    "cue_count": 2
+  },
+  "cues": [
+    {
+      "cue_id": "S01-01",
+      "start": 0.0,
+      "end": 2.728,
+      "text": "你好世界。",
+      "lines": [
+        "你好世界。"
+      ],
+      "confidence": 0.92,
+      "source_span_ids": [
+        "S01"
+      ],
+      "text_authority": "frozen_script",
+      "timing_bounds": "resolve_word_sentence"
+    },
+    {
+      "cue_id": "S02-01",
+      "start": 2.728,
+      "end": 4.418,
+      "text": "最后一句。",
+      "lines": [
+        "最后一句。"
+      ],
+      "confidence": 0.97,
+      "source_span_ids": [
+        "S02"
+      ],
+      "text_authority": "frozen_script",
+      "timing_bounds": "resolve_word_sentence"
+    }
+  ],
+  "frozen_script": {
+    "authority": "frozen_script",
+    "source_path": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-vid01-r2\\video-workflow\\production\\frozen.txt",
+    "normalized_text": "你好世界。最后一句。"
+  },
+  "renderer_adapters": {
+    "drt_subtitles": [
+      {
+        "startFrame": 0,
+        "durationFrames": 49,
+        "text": "你好世界。"
+      },
+      {
+        "startFrame": 65,
+        "durationFrames": 41,
+        "text": "最后一句。"
+      }
+    ],
+    "ass_dialogues": [
+      {
+        "cue_id": "S01-01",
+        "start": 0.0,
+        "end": 2.0460000000000003,
+        "text": "你好世界。"
+      },
+      {
+        "cue_id": "S02-01",
+        "start": 2.728,
+        "end": 4.418,
+        "text": "最后一句。"
+      }
+    ]
+  }
+}

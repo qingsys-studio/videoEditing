@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "method": "resolve_word_timestamps_monotonic_align",
+  "text_authority": "frozen_script",
+  "status": "BLOCKED",
+  "proportional_char_timing": false,
+  "problems": [
+    "INCOMPLETE 1: matched 0/4 :: 你好世界。",
+    "INCOMPLETE 2: matched 2/4 :: 最后一句。"
+  ],
+  "long_pauses_sec": [],
+  "mismatch_samples": [
+    {
+      "sentence_index": 2,
+      "script": "一",
+      "asr": "无",
+      "sentence": "最后一句。"
+    },
+    {
+      "sentence_index": 2,
+      "script": "句",
+      "asr": "关",
+      "sentence": "最后一句。"
+    }
+  ],
+  "unmatched_script_chars": [
+    {
+      "sentence_index": 1,
+      "script": "你",
+      "asr": null
+    },
+    {
+      "sentence_index": 1,
+      "script": "好",
+      "asr": null
+    },
+    {
+      "sentence_index": 1,
+      "script": "世",
+      "asr": null
+    },
+    {
+      "sentence_index": 1,
+      "script": "界",
+      "asr": null
+    },
+    {
+      "sentence_index": 2,
+      "script": "最",
+      "asr": null
+    },
+    {
+      "sentence_index": 2,
+      "script": "后",
+      "asr": null
+    }
+  ],
+  "cue_count": 1,
+  "script_line_count": 2,
+  "cues": [
+    {
+      "cue_id": "c02",
+      "sentence_index": 2,
+      "text": "最后一句。",
+      "start": 0.0,
+      "end": 0.5,
+      "asr_text": "无关",
+      "display_end": 0.85,
+      "display_start": 0.0
+    }
+  ]
+}

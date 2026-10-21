@@ -1,0 +1,40 @@
+{
+  "language": "zh",
+  "segments": [
+    {
+      "start": "00:00:00:02",
+      "end": "00:00:04:07",
+      "words": [
+        {
+          "start": "00:00:00:02",
+          "end": "00:00:00:12",
+          "text": "你好,"
+        },
+        {
+          "start": "00:00:01:07",
+          "end": "00:00:01:21",
+          "text": "世界,"
+        },
+        {
+          "start": "00:00:01:21",
+          "end": "00:00:02:21",
+          "text": "(...)"
+        },
+        {
+          "start": "00:00:02:21",
+          "end": "00:00:03:05",
+          "text": "最后"
+        },
+        {
+          "start": "00:00:03:05",
+          "end": "00:00:04:07",
+          "text": "一句。"
+        }
+      ],
+      "text": "你好,世界,(...)最后一句。"
+    }
+  ],
+  "source": "resolve_media_pool_transcribe_audio",
+  "include_words": true,
+  "voice_audio": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-vid01-r2\\narration.wav"
+}

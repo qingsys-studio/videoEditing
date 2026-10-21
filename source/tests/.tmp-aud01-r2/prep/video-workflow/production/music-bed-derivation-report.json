@@ -1,0 +1,61 @@
+{
+  "voice_measurement": {
+    "integrated_lufs": -20.0,
+    "true_peak_dbtp": -16.0,
+    "raw_summary_present": true
+  },
+  "music_measurement": {
+    "integrated_lufs": -40.0,
+    "true_peak_dbtp": -36.0,
+    "raw_summary_present": true
+  },
+  "recommendation": {
+    "factor": 1.9953,
+    "method": "measure_then_attenuate",
+    "voice_integrated_lufs": -20.0,
+    "music_integrated_lufs": -40.0,
+    "target_music_lufs": -34.0,
+    "music_below_voice_lu": 14.0,
+    "tolerance_lu": 2.0,
+    "gain_db": 6.0,
+    "historical_fallback_factor": 0.15,
+    "fallback_is_pass": false,
+    "ok": true,
+    "verdict": "GAIN_COMPUTED"
+  },
+  "source_music": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\weak.wav",
+  "derived_music": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\prep\\video-workflow\\production\\derived-music-bed.wav",
+  "library_file_modified": false,
+  "attempts": [
+    {
+      "factor": 1.9953,
+      "measured": {
+        "integrated_lufs": -34.0,
+        "true_peak_dbtp": -30.0,
+        "raw_summary_present": true
+      },
+      "gap_verdict": "PASS"
+    }
+  ],
+  "derived_measurement": {
+    "integrated_lufs": -34.0,
+    "true_peak_dbtp": -30.0,
+    "raw_summary_present": true
+  },
+  "music_gap_verdict": "PASS",
+  "verdict": "PASS",
+  "executed_factor": 1.9953,
+  "music_pass": "PASS",
+  "reason": "DERIVED",
+  "voice_sha256": "0c4a2c5cc0d077ce16c5fb55b6ccf7eb7ae910f8e2b0fa5589a90dc0e9d08896",
+  "music_sha256": "527d8b5e687ed0cebe2b211a9bf1a6ac2b71d32a0dc0b6685c73bfb7f4b9e6cb",
+  "profile_sha256": "4f6644e14913526d2bd18b469a06fc6f53ffba809790a6b2ebc5f9ffb311dd32",
+  "voice_audio": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\voice.wav",
+  "fallback_is_pass": false,
+  "derived_sha256": "db45140076bcacda6f4bc8d0805239a4035be4b51c1d723fdc9a6db7ba29f7a3",
+  "derived_wav": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\prep\\video-workflow\\production\\derived-music-bed.wav",
+  "render_input_wav": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\prep\\video-workflow\\production\\derived-music-bed.wav",
+  "render_input_sha256": "db45140076bcacda6f4bc8d0805239a4035be4b51c1d723fdc9a6db7ba29f7a3",
+  "asset_id": "",
+  "music_source": "path"
+}

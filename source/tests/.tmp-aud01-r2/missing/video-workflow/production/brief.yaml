@@ -1,0 +1,31 @@
+version: 1
+production:
+  id: native-u2
+editing:
+  skill: observational-info-short
+features:
+  subtitles: true
+content:
+  authority:
+    type: script
+    path: frozen-script.txt
+format:
+  width: 1080
+  height: 1920
+  fps: 24
+media:
+  input: input
+  output: output
+output:
+  filename: native-u2_V1.mp4
+delivery:
+  ready: true
+  subtitle_renderer_route: native_drt
+  external_ass_style_baseline_id: ""
+  subtitle_series_style_ref: ""
+
+assets:
+  voice:
+    path: "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\voice.wav"
+  music:
+    path: "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\missing\\no-such-music.wav"

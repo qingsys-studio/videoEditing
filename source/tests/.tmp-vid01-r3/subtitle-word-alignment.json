@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "method": "resolve_word_timestamps_monotonic_align",
+  "text_authority": "frozen_script",
+  "status": "OK",
+  "proportional_char_timing": false,
+  "problems": [],
+  "long_pauses_sec": [],
+  "mismatch_samples": [],
+  "unmatched_script_chars": [],
+  "cue_count": 1,
+  "script_line_count": 1,
+  "cues": [
+    {
+      "cue_id": "c01",
+      "sentence_index": 1,
+      "text": "你好。",
+      "start": 0.1,
+      "end": 0.5,
+      "asr_text": "你好",
+      "display_end": 0.85,
+      "display_start": 0.1
+    }
+  ]
+}

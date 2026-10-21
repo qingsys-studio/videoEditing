@@ -1,0 +1,3 @@
+shared_asset_root: "E:/01_Work/01_PersonalProjects/011-video-editing-workflow/source/tests/.tmp-aud01-r3/libroot"
+catalog:
+  music: catalog/music.yaml

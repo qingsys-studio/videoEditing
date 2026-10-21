@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "script_sha256": "488e06ac860782577ffa493c6798911a58ff79f0a8d6a777d78682363da50b37",
+  "voice_audio_sha256": "2db2e872e42be79f0f249f97e1148babe209f145f107b3e5df9ea7e7e4eb21b8",
+  "evidence_sha256": "bc3c820700803344b56fcb0ace19e485e0866342398043ec38072848950f84f4",
+  "method": "resolve_word_timestamps"
+}

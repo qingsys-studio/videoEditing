@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "cues": [
+    {
+      "cue_id": "w0001",
+      "start": 0.083,
+      "end": 0.5,
+      "recognized_text": "你好,"
+    },
+    {
+      "cue_id": "w0002",
+      "start": 1.292,
+      "end": 1.875,
+      "recognized_text": "世界,"
+    },
+    {
+      "cue_id": "w0003",
+      "start": 2.875,
+      "end": 3.208,
+      "recognized_text": "最后"
+    },
+    {
+      "cue_id": "w0004",
+      "start": 3.208,
+      "end": 4.292,
+      "recognized_text": "一句。"
+    }
+  ],
+  "timing_method": "resolve_word_timestamps",
+  "text_authority": "frozen_script"
+}

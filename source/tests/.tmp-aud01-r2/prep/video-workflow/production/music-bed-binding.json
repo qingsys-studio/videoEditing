@@ -1,0 +1,9 @@
+{
+  "voice_sha256": "0c4a2c5cc0d077ce16c5fb55b6ccf7eb7ae910f8e2b0fa5589a90dc0e9d08896",
+  "music_sha256": "527d8b5e687ed0cebe2b211a9bf1a6ac2b71d32a0dc0b6685c73bfb7f4b9e6cb",
+  "profile_sha256": "4f6644e14913526d2bd18b469a06fc6f53ffba809790a6b2ebc5f9ffb311dd32",
+  "derived_sha256": "db45140076bcacda6f4bc8d0805239a4035be4b51c1d723fdc9a6db7ba29f7a3",
+  "derived": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\prep\\video-workflow\\production\\derived-music-bed.wav",
+  "render_input_wav": "E:\\01_Work\\01_PersonalProjects\\011-video-editing-workflow\\source\\tests\\.tmp-aud01-r2\\prep\\video-workflow\\production\\derived-music-bed.wav",
+  "asset_id": ""
+}

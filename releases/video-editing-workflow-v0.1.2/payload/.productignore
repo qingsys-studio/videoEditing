@@ -1,5 +1,0 @@
-# Excluded from product file inventory (installer / release ZIP boundary).
-# __pycache__ / *.pyc are always excluded in ProductInventory.ps1.
-**/.DS_Store
-**/Thumbs.db
-.productignore

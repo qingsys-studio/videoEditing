@@ -1,0 +1,22 @@
+{
+  "status": "ACQUIRED",
+  "classification": "WORD_LEVEL",
+  "reason": null,
+  "report": {
+    "schema_version": 1,
+    "method": "resolve_word_timestamps",
+    "cue_count": 4,
+    "audio_duration_sec": 4.417551,
+    "last_cue_end_sec": 4.292,
+    "long_pauses_sec": [
+      {
+        "after_cue": "w0002",
+        "gap_sec": 1.0
+      }
+    ],
+    "problems": [],
+    "text_authority": "frozen_script",
+    "asr_replaces_script": false,
+    "proportional_char_timing": false
+  }
+}

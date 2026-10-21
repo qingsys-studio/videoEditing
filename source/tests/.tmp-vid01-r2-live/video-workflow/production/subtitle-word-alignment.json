@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "method": "resolve_word_timestamps_monotonic_align",
+  "text_authority": "frozen_script",
+  "status": "OK",
+  "proportional_char_timing": false,
+  "problems": [],
+  "long_pauses_sec": [
+    {
+      "after_cue": "c01",
+      "gap_sec": 1.0
+    }
+  ],
+  "mismatch_samples": [],
+  "unmatched_script_chars": [],
+  "cue_count": 2,
+  "script_line_count": 2,
+  "cues": [
+    {
+      "cue_id": "c01",
+      "sentence_index": 1,
+      "text": "你好世界。",
+      "start": 0.083,
+      "end": 1.875,
+      "asr_text": "你好,世界,",
+      "display_end": 2.075,
+      "display_start": 0.083
+    },
+    {
+      "cue_id": "c02",
+      "sentence_index": 2,
+      "text": "最后一句。",
+      "start": 2.875,
+      "end": 4.292,
+      "asr_text": "最后一句。",
+      "display_end": 4.418,
+      "display_start": 2.875
+    }
+  ]
+}
