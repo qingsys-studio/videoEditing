@@ -125,6 +125,7 @@ export interface WorkspaceSnapshot {
   final_artifact: FinalArtifactInfo | null;
   chat_history: DirectorChatMessage[];
   pipeline_running: boolean;
+  recent_workspaces?: string[];
 }
 
 export interface NarrativeStyleItem {
@@ -172,10 +173,21 @@ export interface StudioSettingsPayload {
     model: string;
     vision_model: string;
   };
+  motion_studio: {
+    ready: boolean;
+    cli_dir: string;
+    cli_command: string;
+    source: string;
+  };
   tts: {
     voice: string;
     available_voices: Array<{ id: string; label: string }>;
   };
+}
+
+export interface NarrativeStyleFileItem {
+  rel_path: string;
+  content: string;
 }
 
 export interface WorkspaceContextDoc {
@@ -285,6 +297,27 @@ export const studioApi = {
     requestJson<{ saved: boolean; fx_style: FxStyleItem }>("/api/skills/fx/import", {
       method: "POST",
       body: JSON.stringify(payload),
+    }),
+  getNarrativeStyleFiles: (styleId: string) =>
+    requestJson<{ style_id: string; root_dir: string; files: NarrativeStyleFileItem[] }>(
+      `/api/styles/${encodeURIComponent(styleId)}/files`
+    ),
+  saveNarrativeStyleFile: (styleId: string, relPath: string, content: string) =>
+    requestJson<{ saved: boolean; style_id: string; rel_path: string }>(
+      `/api/styles/${encodeURIComponent(styleId)}/file`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ rel_path: relPath, content }),
+      }
+    ),
+  exportNarrativeStyleZip: (styleId: string) =>
+    requestJson<{ style_id: string; filename: string; zip_base64: string }>(
+      `/api/styles/${encodeURIComponent(styleId)}/export`
+    ),
+  importNarrativeStyleZip: (zipBase64: string, styleId?: string) =>
+    requestJson<{ imported: boolean; style_id: string }>("/api/styles/import", {
+      method: "POST",
+      body: JSON.stringify({ zip_base64: zipBase64, style_id: styleId || "" }),
     }),
   saveBlueprint: (blueprint: EditBlueprint) =>
     requestJson<{ saved: boolean; blueprint: EditBlueprint }>("/api/blueprint", {

@@ -65,11 +65,11 @@ async function handleSelectNarrative(styleId: string) {
   });
 }
 
-async function handleSelectFx(fxStyleId: string) {
+async function handleSelectFxStyles(fxStyles: string[]) {
   if (!workspace.value?.workspace_root) return;
   await handleApplyWorkspace({
     workspace_root: workspace.value.workspace_root,
-    fx_style: fxStyleId,
+    fx_styles: fxStyles,
   });
 }
 
@@ -215,7 +215,7 @@ onUnmounted(() => {
           {{ health?.llm_configured ? `LLM 已就绪 (${health.llm_model})` : "LLM 未配置 · 点击设置" }}
         </button>
         <button type="button" class="pill pill-btn" @click="showSettingsModal = true">
-          ⚙ 模型与语音
+          ⚙ 引擎与模型设置
         </button>
       </div>
     </header>
@@ -258,10 +258,14 @@ onUnmounted(() => {
       :visible="showSkillDrawer"
       :skills="skills"
       :active-narrative-id="workspace?.brief?.editing?.skill || 'product-launch-kinetic'"
-      :active-fx-id="workspace?.brief?.editing?.fx_style || 'auto'"
+      :active-fx-styles="
+        Array.isArray(workspace?.brief?.editing?.fx_styles)
+          ? workspace.brief.editing.fx_styles
+          : [workspace?.brief?.editing?.fx_style || 'auto']
+      "
       @close="showSkillDrawer = false"
       @select-narrative="handleSelectNarrative"
-      @select-fx="handleSelectFx"
+      @select-fx-styles="handleSelectFxStyles"
       @create-fx="handleCreateFx"
       @skills-changed="handleSkillsChanged"
     />

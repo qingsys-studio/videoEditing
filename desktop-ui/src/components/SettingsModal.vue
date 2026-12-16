@@ -1,6 +1,12 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
-import { studioApi, type HealthInfo, type StudioSettingsPayload } from "../api/studio";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import {
+  isDesktopWebView,
+  postNativeMessage,
+  studioApi,
+  type HealthInfo,
+  type StudioSettingsPayload,
+} from "../api/studio";
 
 const props = defineProps<{
   visible: boolean;
@@ -11,12 +17,16 @@ const emit = defineEmits<{
   (e: "saved", health: HealthInfo): void;
 }>();
 
+const desktopMode = computed(() => isDesktopWebView());
 const apiKey = ref("");
 const apiKeyMasked = ref("");
 const apiKeySet = ref(false);
 const baseUrl = ref("https://api.openai.com/v1");
 const model = ref("gpt-4o-mini");
 const visionModel = ref("");
+const msCliDir = ref("");
+const msSource = ref("");
+const msReady = ref(false);
 const ttsVoice = ref("zh-CN-YunxiNeural");
 const voices = ref<Array<{ id: string; label: string }>>([
   { id: "zh-CN-YunxiNeural", label: "云希 · 男声科技解说 (zh-CN-YunxiNeural)" },
@@ -26,6 +36,25 @@ const voices = ref<Array<{ id: string; label: string }>>([
 const testing = ref(false);
 const saving = ref(false);
 const testResult = ref<{ ok: boolean; message: string } | null>(null);
+
+function handleNativeDialog(ev: { data: any }) {
+  const data = ev?.data;
+  if (data && data.type === "dialog_result" && data.target === "motion_studio" && data.path) {
+    msCliDir.value = String(data.path);
+  }
+}
+
+onMounted(() => {
+  window.chrome?.webview?.addEventListener("message", handleNativeDialog);
+});
+
+onUnmounted(() => {
+  window.chrome?.webview?.removeEventListener("message", handleNativeDialog);
+});
+
+function pickMotionStudioDir() {
+  postNativeMessage({ type: "pick_folder", target: "motion_studio" });
+}
 
 async function loadSettings() {
   testResult.value = null;
@@ -37,6 +66,9 @@ async function loadSettings() {
     baseUrl.value = data.llm.base_url || "https://api.openai.com/v1";
     model.value = data.llm.model || "gpt-4o-mini";
     visionModel.value = data.llm.vision_model || "";
+    msCliDir.value = data.motion_studio?.cli_dir || "";
+    msSource.value = data.motion_studio?.source || "";
+    msReady.value = Boolean(data.motion_studio?.ready);
     ttsVoice.value = data.tts.voice || "zh-CN-YunxiNeural";
     if (data.tts.available_voices?.length) {
       voices.value = data.tts.available_voices;
@@ -81,6 +113,9 @@ async function handleSave() {
         model: model.value.trim(),
         vision_model: visionModel.value.trim(),
       },
+      motion_studio: {
+        cli_dir: msCliDir.value.trim(),
+      },
       tts: {
         voice: ttsVoice.value,
       },
@@ -103,8 +138,8 @@ async function handleSave() {
     <div class="settings-dialog">
       <header class="dialog-header">
         <div>
-          <h2>模型与语音设置</h2>
-          <p>配置 OpenAI 兼容大语言模型（本地仅保存至 ignored 配置文件，不提交仓库）与 TTS 默认音色</p>
+          <h2>⚙ 引擎与模型设置</h2>
+          <p>配置大语言模型、MotionStudio 3D 渲染器路径（支持自动探测）与 TTS 默认音色</p>
         </div>
         <button class="btn-close" @click="emit('close')">✕</button>
       </header>
@@ -140,7 +175,26 @@ async function handleSave() {
           </label>
         </div>
 
-        <div class="section-label">2. 神经语音配音（Edge-TTS 默认音色）</div>
+        <div class="section-label">2. MotionStudio 3D 渲染器路径</div>
+        <label class="field">
+          <span>
+            MotionStudio 目录 (包含 cli.mjs)
+            <em v-if="msReady" class="key-status">已就绪 ({{ msSource }})</em>
+            <em v-else class="key-warn">未检测到，将回退高对比占位渲染</em>
+          </span>
+          <div class="path-row">
+            <input
+              v-model="msCliDir"
+              type="text"
+              placeholder="留空自动探测同级 motion-studio 或 D:\soft\MotionStudio"
+            />
+            <button v-if="desktopMode" type="button" class="btn-browse" @click="pickMotionStudioDir">
+              浏览目录
+            </button>
+          </div>
+        </label>
+
+        <div class="section-label">3. 神经语音配音（Edge-TTS 默认音色）</div>
         <label class="field">
           <span>默认旁白音色</span>
           <select v-model="ttsVoice">
@@ -242,6 +296,32 @@ async function handleSave() {
   color: var(--success);
   margin-left: 8px;
   font-size: 11px;
+}
+
+.key-warn {
+  font-style: normal;
+  color: var(--warning);
+  margin-left: 8px;
+  font-size: 11px;
+}
+
+.path-row {
+  display: flex;
+  gap: 8px;
+}
+
+.path-row input {
+  flex: 1;
+}
+
+.btn-browse {
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .field input,

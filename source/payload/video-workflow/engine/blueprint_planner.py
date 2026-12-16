@@ -431,13 +431,17 @@ def assemble_planner_context(
     if script_path_str:
         script_text = _read_text_optional(Path(script_path_str), max_chars=6000)
 
-    # 可选：场景特效风格库指南（支持 --fx-style auto / 指定 ID / 自然语言混搭）
-    fx_style_req = str((brief.get("editing") or {}).get("fx_style") or "auto")
+    # 可选：场景特效风格库指南（支持 --fx-style auto / 单选 / 多选 fx_styles[] 混搭）
+    editing_cfg = brief.get("editing") or {}
+    fx_style_req = str(editing_cfg.get("fx_style") or "auto")
+    raw_fx_list = editing_cfg.get("fx_styles")
+    fx_styles_list = [str(x).strip() for x in raw_fx_list if str(x).strip()] if isinstance(raw_fx_list, list) else None
     proj_ctx_text = str(((brief.get("content") or {}).get("project_context") or {}).get("summary_text") or "")
     goal_text = str((brief.get("production") or {}).get("description") or "")
     fx_prompt_block = build_fx_library_prompt_block(
         workflow_root=workflow_root,
         requested_fx_style=fx_style_req,
+        requested_fx_styles=fx_styles_list,
         context_text=f"{goal_text}\n{proj_ctx_text}",
     )
 

@@ -105,13 +105,24 @@ const activeNarrativeName = computed(() => {
 });
 
 const activeFxDisplay = computed(() => {
-  const req = props.workspace?.brief?.editing?.fx_style || "auto";
+  const arr: string[] = Array.isArray(props.workspace?.brief?.editing?.fx_styles)
+    ? props.workspace!.brief!.editing.fx_styles
+    : [props.workspace?.brief?.editing?.fx_style || "auto"];
   const rec = props.workspace?.brief?.editing?.fx_style_recommended || "";
-  const targetId = req === "auto" ? rec : req;
-  const found = props.skills?.fx_styles.find((f) => f.id === targetId);
-  const name = found ? found.display_name : targetId || "自动匹配";
-  return req === "auto" ? `自动 · ${name}` : name;
+  if (arr.length === 1 && arr[0] === "auto") {
+    const found = props.skills?.fx_styles.find((f) => f.id === rec);
+    return `自动 · ${found ? found.display_name : rec || "AI 推理"}`;
+  }
+  return arr
+    .map((id) => props.skills?.fx_styles.find((f) => f.id === id)?.display_name || id)
+    .join(" + ");
 });
+
+function openRecentWorkspace(path: string) {
+  if (!path) return;
+  workspacePath.value = path;
+  emit("apply-workspace", { workspace_root: path });
+}
 
 function handleApply() {
   if (!workspacePath.value.trim()) return;
@@ -175,12 +186,25 @@ async function saveAssetNote() {
       </div>
 
       <div class="field-group">
-        <label>工作区目录</label>
+        <div class="label-row">
+          <label>工作区目录</label>
+          <select
+            v-if="workspace?.recent_workspaces?.length"
+            class="recent-select"
+            value=""
+            @change="openRecentWorkspace(($event.target as HTMLSelectElement).value)"
+          >
+            <option value="" disabled>最近打开...</option>
+            <option v-for="rw in workspace.recent_workspaces" :key="rw" :value="rw">
+              {{ rw }}
+            </option>
+          </select>
+        </div>
         <div class="input-with-btn">
           <input
             v-model="workspacePath"
             type="text"
-            placeholder="例如 E:\01_Work\...\workspace"
+            placeholder="请选择或新建生产工作空间目录"
             @keydown.enter="handleApply"
           />
           <button v-if="desktopMode" type="button" class="btn-browse" @click="pickNative('pick_folder', 'workspace')">
@@ -195,7 +219,7 @@ async function saveAssetNote() {
           <input
             v-model="mediaDir"
             type="text"
-            placeholder="例如 E:\01_Work\...\media"
+            placeholder="请选择存放截图/视频素材的目录"
             @keydown.enter="handleApply"
           />
           <button v-if="desktopMode" type="button" class="btn-browse" @click="pickNative('pick_folder', 'media')">
@@ -443,6 +467,16 @@ async function saveAssetNote() {
   color: var(--accent);
   font-size: 11px;
   padding: 0;
+}
+
+.recent-select {
+  max-width: 145px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  color: var(--text-secondary);
+  font-size: 10px;
+  padding: 1px 4px;
 }
 
 .field-group input,

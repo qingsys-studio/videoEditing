@@ -125,18 +125,29 @@ def build_fx_library_prompt_block(
     workflow_root: Path,
     requested_fx_style: str = "auto",
     context_text: str = "",
+    requested_fx_styles: Optional[List[str]] = None,
 ) -> str:
-    """组装注入 Stage 2 规划器 Prompt 的场景特效风格库指南。"""
+    """组装注入 Stage 2 规划器 Prompt 的场景特效风格库指南（支持 Auto 或多选混搭 fx_styles[]）。"""
     styles = list_fx_styles(workflow_root)
     if not styles:
         return ""
-    rec = recommend_fx_style(workflow_root, context_text=context_text, requested_fx_style=requested_fx_style)
+
+    selected_ids: List[str] = []
+    if requested_fx_styles:
+        selected_ids = [str(x).strip() for x in requested_fx_styles if str(x).strip()]
+    elif requested_fx_style and requested_fx_style.strip().lower() != "auto":
+        selected_ids = [requested_fx_style.strip()]
+
+    is_auto = (not selected_ids) or (len(selected_ids) == 1 and selected_ids[0].lower() == "auto")
+    rec = recommend_fx_style(workflow_root, context_text=context_text, requested_fx_style=selected_ids[0] if selected_ids else "auto")
+
     lines = [
         "=== 场景特效风格库（FX Style Library）===",
-        f"用户指定模式: {requested_fx_style or 'auto'}",
+        f"用户指定模式: {'auto (AI 自主推理选型)' if is_auto else '多选/指定混搭 -> ' + ', '.join(selected_ids)}",
     ]
-    if rec is not None:
-        lines.append(f"系统推荐主风格: {rec.style_id} ({rec.display_name})")
+    if is_auto and rec is not None:
+        lines.append(f"系统启发式候选参考: {rec.style_id} ({rec.display_name})")
+
     lines.append("可选特效风格 ID（支持整片统一，也支持在每个镜头 motion_spec.fx_style 中按幕/按镜混搭）：")
     for s in styles:
         preset = s.load_preset()
@@ -153,7 +164,23 @@ def build_fx_library_prompt_block(
             lines.append(f"  禁用: {anti_str}")
         if cam_seq:
             lines.append(f"  运镜节奏: avg={pacing.get('avg_shot_duration_sec', 2.8)}s, seq=[{cam_seq}]")
-    if rec is not None:
+
+    # 多选模式下将用户勾选的全部 FX Skill 完整导演语法注入 Prompt，指导按幕混搭
+    if not is_auto:
+        lines.append("\n--- 用户已选定混搭风格的完整导演语法（请优先在这些风格间按幕编排） ---")
+        for sid in selected_ids:
+            entry = get_fx_style(workflow_root, sid)
+            if entry is not None:
+                preset = entry.load_preset()
+                lines.append(f"#### {entry.style_id} ({entry.display_name})")
+                if preset.get("visual_grammar"):
+                    lines.append("视觉语法: " + json.dumps(preset["visual_grammar"], ensure_ascii=False))
+                if preset.get("shot_recipes"):
+                    lines.append("镜头范例: " + json.dumps(preset["shot_recipes"], ensure_ascii=False))
+                skill_md = entry.load_skill_text()
+                if skill_md:
+                    lines.append(skill_md[:900])
+    elif rec is not None:
         skill_md = rec.load_skill_text()
         if skill_md:
             lines.append("\n--- 推荐主风格视觉词典 ---")

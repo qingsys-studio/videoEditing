@@ -1,27 +1,44 @@
 <script setup lang="ts">
-import { ref } from "vue";
-import { studioApi, type FxStyleItem, type SkillsPayload } from "../api/studio";
+import { ref, watch } from "vue";
+import {
+  studioApi,
+  type FxStyleItem,
+  type NarrativeStyleFileItem,
+  type SkillsPayload,
+} from "../api/studio";
 
-defineProps<{
+const props = defineProps<{
   visible: boolean;
   skills: SkillsPayload | null;
   activeNarrativeId: string;
-  activeFxId: string;
+  activeFxStyles: string[];
 }>();
 
 const emit = defineEmits<{
   (e: "close"): void;
   (e: "select-narrative", styleId: string): void;
-  (e: "select-fx", fxStyleId: string): void;
+  (e: "select-fx-styles", fxStyles: string[]): void;
   (e: "create-fx", payload: Record<string, unknown>): void;
   (e: "skills-changed", message: string): void;
 }>();
 
 const activeTab = ref<"fx" | "narrative" | "create">("fx");
 const inspectingFx = ref<FxStyleItem | null>(null);
-const fileInputRef = ref<HTMLInputElement | null>(null);
-const importMsg = ref("");
+const selectedFxDraft = ref<string[]>(["auto"]);
 
+const fxImportInputRef = ref<HTMLInputElement | null>(null);
+const narImportInputRef = ref<HTMLInputElement | null>(null);
+const statusBanner = ref<{ kind: "ok" | "err"; text: string } | null>(null);
+
+// 叙事风格双栏编辑状态
+const editingStyleId = ref("");
+const narrativeFiles = ref<NarrativeStyleFileItem[]>([]);
+const activeFileRel = ref("");
+const activeFileContent = ref("");
+const loadingFiles = ref(false);
+const savingFile = ref(false);
+
+// 新建自定义 FX 风格表单
 const newId = ref("");
 const newName = ref("");
 const newTags = ref("tech, custom");
@@ -33,6 +50,132 @@ const newGeometry = ref("terrain_radar");
 const newDamping = ref(16);
 const newStiffness = ref(100);
 const newMarkdown = ref("");
+
+watch(
+  () => [props.visible, props.activeFxStyles],
+  () => {
+    if (props.visible) {
+      statusBanner.value = null;
+      selectedFxDraft.value =
+        props.activeFxStyles && props.activeFxStyles.length ? [...props.activeFxStyles] : ["auto"];
+      if (activeTab.value === "narrative" && !editingStyleId.value && props.activeNarrativeId) {
+        loadNarrativeFiles(props.activeNarrativeId);
+      }
+    }
+  },
+  { immediate: true, deep: true }
+);
+
+function isFxSelected(id: string): boolean {
+  return selectedFxDraft.value.includes(id);
+}
+
+function toggleFxSelection(id: string) {
+  if (id === "auto") {
+    selectedFxDraft.value = ["auto"];
+    return;
+  }
+  const cur = selectedFxDraft.value.filter((x) => x !== "auto");
+  if (cur.includes(id)) {
+    const next = cur.filter((x) => x !== id);
+    selectedFxDraft.value = next.length ? next : ["auto"];
+  } else {
+    selectedFxDraft.value = [...cur, id];
+  }
+}
+
+function applySelectedFxStyles() {
+  emit("select-fx-styles", [...selectedFxDraft.value]);
+  statusBanner.value = {
+    kind: "ok",
+    text: `已应用特效风格组合：${selectedFxDraft.value.join(" + ")}`,
+  };
+}
+
+async function loadNarrativeFiles(styleId: string) {
+  editingStyleId.value = styleId;
+  loadingFiles.value = true;
+  statusBanner.value = null;
+  try {
+    const res = await studioApi.getNarrativeStyleFiles(styleId);
+    narrativeFiles.value = res.files || [];
+    if (narrativeFiles.value.length) {
+      selectNarrativeFile(narrativeFiles.value[0]);
+    } else {
+      activeFileRel.value = "";
+      activeFileContent.value = "";
+    }
+  } catch (err) {
+    statusBanner.value = { kind: "err", text: `加载风格文件失败：${(err as Error).message}` };
+  } finally {
+    loadingFiles.value = false;
+  }
+}
+
+function selectNarrativeFile(f: NarrativeStyleFileItem) {
+  activeFileRel.value = f.rel_path;
+  activeFileContent.value = f.content;
+}
+
+async function saveNarrativeFile() {
+  if (!editingStyleId.value || !activeFileRel.value) return;
+  savingFile.value = true;
+  statusBanner.value = null;
+  try {
+    await studioApi.saveNarrativeStyleFile(
+      editingStyleId.value,
+      activeFileRel.value,
+      activeFileContent.value
+    );
+    const target = narrativeFiles.value.find((x) => x.rel_path === activeFileRel.value);
+    if (target) target.content = activeFileContent.value;
+    statusBanner.value = { kind: "ok", text: `已保存 ${editingStyleId.value}/${activeFileRel.value}` };
+    emit("skills-changed", `已更新叙事风格文件 ${activeFileRel.value}`);
+  } catch (err) {
+    statusBanner.value = { kind: "err", text: `保存失败：${(err as Error).message}` };
+  } finally {
+    savingFile.value = false;
+  }
+}
+
+async function handleExportNarrativeZip(styleId: string) {
+  try {
+    const res = await studioApi.exportNarrativeStyleZip(styleId);
+    const bin = atob(res.zip_base64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    const blob = new Blob([arr], { type: "application/zip" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    emit("skills-changed", `已导出叙事风格包：${res.filename}`);
+  } catch (err) {
+    statusBanner.value = { kind: "err", text: `导出失败：${(err as Error).message}` };
+  }
+}
+
+async function handleImportNarrativeZip(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  statusBanner.value = null;
+  try {
+    const buf = await file.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const res = await studioApi.importNarrativeStyleZip(btoa(bin));
+    emit("skills-changed", `已导入叙事风格包：${res.style_id}`);
+    await loadNarrativeFiles(res.style_id);
+  } catch (err) {
+    statusBanner.value = { kind: "err", text: `导入叙事风格失败：${(err as Error).message}` };
+  } finally {
+    input.value = "";
+  }
+}
 
 function submitCustomFx() {
   if (!newId.value.trim()) return;
@@ -69,19 +212,15 @@ async function handleExportFx(fx: FxStyleItem, ev: Event) {
     URL.revokeObjectURL(url);
     emit("skills-changed", `已导出 FX Skill：${fx.id}.fx-skill.json`);
   } catch (err) {
-    importMsg.value = `导出失败：${(err as Error).message}`;
+    statusBanner.value = { kind: "err", text: `导出失败：${(err as Error).message}` };
   }
 }
 
-function triggerImportFile() {
-  fileInputRef.value?.click();
-}
-
-async function handleImportFileChange(ev: Event) {
+async function handleImportFxFile(ev: Event) {
   const input = ev.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
-  importMsg.value = "";
+  statusBanner.value = null;
   try {
     if (file.name.toLowerCase().endsWith(".zip")) {
       const buf = await file.arrayBuffer();
@@ -89,15 +228,15 @@ async function handleImportFileChange(ev: Event) {
       let bin = "";
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
       const res = await studioApi.importFxStyle({ zip_base64: btoa(bin) });
-      emit("skills-changed", `已导入 ZIP 风格包：${res.fx_style.display_name}`);
+      emit("skills-changed", `已导入 ZIP 特效风格：${res.fx_style.display_name}`);
     } else {
       const text = await file.text();
       const parsed = JSON.parse(text);
       const res = await studioApi.importFxStyle({ package: parsed });
-      emit("skills-changed", `已导入 JSON 风格包：${res.fx_style.display_name}`);
+      emit("skills-changed", `已导入 JSON 特效风格：${res.fx_style.display_name}`);
     }
   } catch (err) {
-    importMsg.value = `导入失败：${(err as Error).message}`;
+    statusBanner.value = { kind: "err", text: `导入失败：${(err as Error).message}` };
   } finally {
     input.value = "";
   }
@@ -110,7 +249,7 @@ async function handleImportFileChange(ev: Event) {
       <header class="drawer-header">
         <div>
           <h2>Skill 风格库管理中心</h2>
-          <p>浏览导演语法规范、一键导出/导入标准 FX Skill 包，或新建自定义领域风格</p>
+          <p>支持 FX 特效多选混搭、导演语法预览、叙事风格在线编辑以及标准包导入导出</p>
         </div>
         <button class="btn-close" @click="emit('close')">✕</button>
       </header>
@@ -119,7 +258,13 @@ async function handleImportFileChange(ev: Event) {
         <button :class="{ active: activeTab === 'fx' }" @click="activeTab = 'fx'">
           场景特效风格库 ({{ skills?.fx_styles?.length || 0 }})
         </button>
-        <button :class="{ active: activeTab === 'narrative' }" @click="activeTab = 'narrative'">
+        <button
+          :class="{ active: activeTab === 'narrative' }"
+          @click="
+            activeTab = 'narrative';
+            if (!editingStyleId && activeNarrativeId) loadNarrativeFiles(activeNarrativeId);
+          "
+        >
           叙事剪辑风格 ({{ skills?.narrative_styles?.length || 0 }})
         </button>
         <button :class="{ active: activeTab === 'create' }" @click="activeTab = 'create'">
@@ -127,133 +272,187 @@ async function handleImportFileChange(ev: Event) {
         </button>
 
         <div class="tab-spacer" />
-        <input
-          ref="fileInputRef"
-          type="file"
-          accept=".json,.zip"
-          style="display: none"
-          @change="handleImportFileChange"
-        />
-        <button class="btn-import" @click="triggerImportFile">↑ 导入 Skill (.json/.zip)</button>
+        <input ref="fxImportInputRef" type="file" accept=".json,.zip" style="display: none" @change="handleImportFxFile" />
+        <input ref="narImportInputRef" type="file" accept=".zip" style="display: none" @change="handleImportNarrativeZip" />
+        <button v-if="activeTab === 'fx'" class="btn-import" @click="fxImportInputRef?.click()">
+          ↑ 导入 FX Skill (.json/.zip)
+        </button>
+        <button v-if="activeTab === 'narrative'" class="btn-import" @click="narImportInputRef?.click()">
+          ↑ 导入叙事风格 (.zip)
+        </button>
       </nav>
 
-      <div v-if="importMsg" class="import-err">{{ importMsg }}</div>
+      <div v-if="statusBanner" class="status-banner" :class="statusBanner.kind">
+        {{ statusBanner.text }}
+      </div>
 
       <div class="drawer-body">
-        <!-- FX 风格列表 + 导演语法详情面板 -->
-        <div v-if="activeTab === 'fx'" class="fx-layout">
-          <div class="fx-grid">
-            <div
-              class="fx-card"
-              :class="{ selected: activeFxId === 'auto' }"
-              @click="emit('select-fx', 'auto')"
-            >
-              <div class="fx-card-top">
-                <strong>Auto · AI 智能推理选型</strong>
-                <span class="badge-auto">推荐</span>
-              </div>
-              <p>综合项目背景、全部素材视觉识意与导演对话要求，自主推理最契合的主风格与单镜混搭。</p>
-            </div>
-
-            <div
-              v-for="fx in skills?.fx_styles || []"
-              :key="fx.id"
-              class="fx-card"
-              :class="{ selected: activeFxId === fx.id, inspecting: inspectingFx?.id === fx.id }"
-              @click="inspectingFx = fx"
-            >
-              <div class="fx-card-top">
-                <strong>{{ fx.display_name }}</strong>
-                <div class="palette-dots">
-                  <span :style="{ background: fx.preset?.palette?.bg || '#1a263c' }" />
-                  <span :style="{ background: fx.preset?.palette?.accent || '#38bdf8' }" />
-                  <span :style="{ background: fx.preset?.palette?.secondary || '#818cf8' }" />
-                </div>
-              </div>
-              <div class="fx-id">{{ fx.id }}</div>
-              <p>{{ fx.summary }}</p>
-              <div class="fx-actions">
-                <button class="btn-tiny" @click.stop="emit('select-fx', fx.id)">设为当前风格</button>
-                <button class="btn-tiny ghost" @click="handleExportFx(fx, $event)">↓ 导出 JSON</button>
-              </div>
-            </div>
+        <!-- 1. FX 风格多选混搭 + 导演语法详情 -->
+        <div v-if="activeTab === 'fx'" class="fx-tab-wrap">
+          <div class="fx-apply-bar">
+            <span>
+              当前勾选：<strong>{{ selectedFxDraft.join(" + ") }}</strong>
+            </span>
+            <button class="btn-apply-fx" @click="applySelectedFxStyles">
+              应用已选特效风格组合
+            </button>
           </div>
 
-          <!-- 选中风格包的导演语法完整预览 -->
-          <div v-if="inspectingFx" class="grammar-panel">
-            <div class="grammar-head">
-              <div>
-                <h3>{{ inspectingFx.display_name }}</h3>
-                <span class="fx-id">{{ inspectingFx.id }}</span>
-              </div>
-              <button class="btn-tiny" @click="emit('select-fx', inspectingFx.id)">启用此风格</button>
-            </div>
-
-            <div v-if="inspectingFx.preset?.when_to_use?.length" class="g-block">
-              <div class="g-title">适用题材 (when_to_use)</div>
-              <ul>
-                <li v-for="(it, idx) in inspectingFx.preset.when_to_use" :key="idx">{{ it }}</li>
-              </ul>
-            </div>
-
-            <div v-if="inspectingFx.preset?.anti_patterns?.length" class="g-block">
-              <div class="g-title warn">禁用反模式 (anti_patterns)</div>
-              <ul>
-                <li v-for="(it, idx) in inspectingFx.preset.anti_patterns" :key="idx">{{ it }}</li>
-              </ul>
-            </div>
-
-            <div v-if="inspectingFx.preset?.visual_grammar" class="g-block">
-              <div class="g-title">视觉构图语法 (visual_grammar)</div>
-              <div v-for="(val, k) in inspectingFx.preset.visual_grammar" :key="k" class="g-kv">
-                <strong>{{ k }}：</strong>{{ val }}
-              </div>
-            </div>
-
-            <div v-if="inspectingFx.preset?.camera_and_pacing" class="g-block">
-              <div class="g-title">运镜与节奏 (camera_and_pacing)</div>
-              <div class="g-kv">
-                钩子 {{ inspectingFx.preset.camera_and_pacing.hook_duration_sec }}s · 均镜
-                {{ inspectingFx.preset.camera_and_pacing.avg_shot_duration_sec }}s · 序列：
-                {{ (inspectingFx.preset.camera_and_pacing.camera_sequence || []).join(" → ") }}
-              </div>
-            </div>
-
-            <div v-if="inspectingFx.preset?.shot_recipes?.length" class="g-block">
-              <div class="g-title">经典镜头范例 (shot_recipes)</div>
-              <div v-for="(r, idx) in inspectingFx.preset.shot_recipes" :key="idx" class="recipe-box">
-                <div class="recipe-name">
-                  {{ r.name }}
-                  <span>{{ r.stage_container }} · {{ r.camera_rig }}</span>
+          <div class="fx-layout">
+            <div class="fx-grid">
+              <div
+                class="fx-card"
+                :class="{ selected: isFxSelected('auto') }"
+                @click="toggleFxSelection('auto')"
+              >
+                <div class="fx-card-top">
+                  <label class="chk-label" @click.stop>
+                    <input type="checkbox" :checked="isFxSelected('auto')" @change="toggleFxSelection('auto')" />
+                    <strong>Auto · AI 自主推理选型</strong>
+                  </label>
+                  <span class="badge-auto">推荐</span>
                 </div>
-                <div class="recipe-desc">{{ r.recipe }}</div>
+                <p>综合项目背景、全部素材视觉识意与对话要求，由 AI 自主决定主风格与单镜混搭。</p>
+              </div>
+
+              <div
+                v-for="fx in skills?.fx_styles || []"
+                :key="fx.id"
+                class="fx-card"
+                :class="{ selected: isFxSelected(fx.id), inspecting: inspectingFx?.id === fx.id }"
+                @click="inspectingFx = fx"
+              >
+                <div class="fx-card-top">
+                  <label class="chk-label" @click.stop>
+                    <input type="checkbox" :checked="isFxSelected(fx.id)" @change="toggleFxSelection(fx.id)" />
+                    <strong>{{ fx.display_name }}</strong>
+                  </label>
+                  <div class="palette-dots">
+                    <span :style="{ background: fx.preset?.palette?.bg || '#1a263c' }" />
+                    <span :style="{ background: fx.preset?.palette?.accent || '#38bdf8' }" />
+                    <span :style="{ background: fx.preset?.palette?.secondary || '#818cf8' }" />
+                  </div>
+                </div>
+                <div class="fx-id">{{ fx.id }}</div>
+                <p>{{ fx.summary }}</p>
+                <div class="fx-actions">
+                  <button class="btn-tiny" @click.stop="toggleFxSelection(fx.id)">
+                    {{ isFxSelected(fx.id) ? "✓ 已勾选混搭" : "+ 加入混搭" }}
+                  </button>
+                  <button class="btn-tiny ghost" @click="handleExportFx(fx, $event)">↓ 导出 JSON</button>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="inspectingFx" class="grammar-panel">
+              <div class="grammar-head">
+                <div>
+                  <h3>{{ inspectingFx.display_name }}</h3>
+                  <span class="fx-id">{{ inspectingFx.id }}</span>
+                </div>
+                <button class="btn-tiny" @click="toggleFxSelection(inspectingFx.id)">
+                  {{ isFxSelected(inspectingFx.id) ? "取消勾选" : "勾选混搭" }}
+                </button>
+              </div>
+
+              <div v-if="inspectingFx.preset?.when_to_use?.length" class="g-block">
+                <div class="g-title">适用题材 (when_to_use)</div>
+                <ul>
+                  <li v-for="(it, idx) in inspectingFx.preset.when_to_use" :key="idx">{{ it }}</li>
+                </ul>
+              </div>
+              <div v-if="inspectingFx.preset?.anti_patterns?.length" class="g-block">
+                <div class="g-title warn">禁用反模式 (anti_patterns)</div>
+                <ul>
+                  <li v-for="(it, idx) in inspectingFx.preset.anti_patterns" :key="idx">{{ it }}</li>
+                </ul>
+              </div>
+              <div v-if="inspectingFx.preset?.visual_grammar" class="g-block">
+                <div class="g-title">视觉构图语法 (visual_grammar)</div>
+                <div v-for="(val, k) in inspectingFx.preset.visual_grammar" :key="k" class="g-kv">
+                  <strong>{{ k }}：</strong>{{ val }}
+                </div>
+              </div>
+              <div v-if="inspectingFx.preset?.camera_and_pacing" class="g-block">
+                <div class="g-title">运镜与节奏 (camera_and_pacing)</div>
+                <div class="g-kv">
+                  钩子 {{ inspectingFx.preset.camera_and_pacing.hook_duration_sec }}s · 均镜
+                  {{ inspectingFx.preset.camera_and_pacing.avg_shot_duration_sec }}s · 序列：
+                  {{ (inspectingFx.preset.camera_and_pacing.camera_sequence || []).join(" → ") }}
+                </div>
+              </div>
+              <div v-if="inspectingFx.preset?.shot_recipes?.length" class="g-block">
+                <div class="g-title">经典镜头范例 (shot_recipes)</div>
+                <div v-for="(r, idx) in inspectingFx.preset.shot_recipes" :key="idx" class="recipe-box">
+                  <div class="recipe-name">
+                    {{ r.name }}
+                    <span>{{ r.stage_container }} · {{ r.camera_rig }}</span>
+                  </div>
+                  <div class="recipe-desc">{{ r.recipe }}</div>
+                </div>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- 叙事风格列表 -->
-        <div v-else-if="activeTab === 'narrative'" class="narrative-list">
-          <div
-            v-for="st in skills?.narrative_styles || []"
-            :key="st.style_id"
-            class="narrative-card"
-            :class="{ selected: activeNarrativeId === st.style_id }"
-            @click="emit('select-narrative', st.style_id)"
-          >
-            <div class="fx-card-top">
-              <strong>{{ st.display_name }}</strong>
-              <span class="fx-id">{{ st.style_id }}</span>
+        <!-- 2. 叙事剪辑风格双栏浏览与在线编辑 -->
+        <div v-else-if="activeTab === 'narrative'" class="narrative-split">
+          <div class="nar-left">
+            <div
+              v-for="st in skills?.narrative_styles || []"
+              :key="st.style_id"
+              class="nar-style-item"
+              :class="{ active: editingStyleId === st.style_id }"
+              @click="loadNarrativeFiles(st.style_id)"
+            >
+              <div class="nar-style-top">
+                <strong>{{ st.display_name }}</strong>
+                <span v-if="activeNarrativeId === st.style_id" class="active-dot">当前激活</span>
+              </div>
+              <div class="fx-id">{{ st.style_id }}</div>
+              <div class="nar-style-btns">
+                <button class="btn-tiny" @click.stop="emit('select-narrative', st.style_id)">设为当前</button>
+                <button class="btn-tiny ghost" @click.stop="handleExportNarrativeZip(st.style_id)">↓ 导出 ZIP</button>
+              </div>
             </div>
-            <p>{{ st.core_feeling || "标准 L2 叙事剪辑风格契约" }}</p>
-            <div class="fx-meta">
-              <span>来源: {{ st.source_kind }}</span>
-              <span v-if="st.typical_duration_hint">典型时长: {{ st.typical_duration_hint }}</span>
+
+            <div v-if="narrativeFiles.length" class="file-tree">
+              <div class="tree-title">内部契约文件 ({{ narrativeFiles.length }})</div>
+              <button
+                v-for="f in narrativeFiles"
+                :key="f.rel_path"
+                class="file-item"
+                :class="{ active: activeFileRel === f.rel_path }"
+                @click="selectNarrativeFile(f)"
+              >
+                {{ f.rel_path }}
+              </button>
             </div>
+          </div>
+
+          <div class="nar-right">
+            <div class="editor-head">
+              <span class="mono">{{ editingStyleId }} / {{ activeFileRel || "请选择左侧文件" }}</span>
+              <button
+                class="btn-apply-fx"
+                :disabled="!activeFileRel || savingFile"
+                @click="saveNarrativeFile"
+              >
+                {{ savingFile ? "校验并保存中..." : "保存文件（YAML 自动校验）" }}
+              </button>
+            </div>
+            <div v-if="loadingFiles" class="loading-tip">正在读取风格契约文件...</div>
+            <textarea
+              v-else
+              v-model="activeFileContent"
+              class="code-editor"
+              spellcheck="false"
+              placeholder="选择左侧叙事风格及其内部文件以在线查看与编辑..."
+            />
           </div>
         </div>
 
-        <!-- 新建自定义 FX 风格 -->
+        <!-- 3. 新建自定义 FX 风格 -->
         <div v-else class="create-form">
           <div class="form-row">
             <label>
@@ -319,8 +518,8 @@ async function handleImportFileChange(ev: Event) {
 }
 
 .modal-drawer {
-  width: min(1020px, 94vw);
-  max-height: 86vh;
+  width: min(1080px, 95vw);
+  height: min(86vh, 780px);
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -331,7 +530,7 @@ async function handleImportFileChange(ev: Event) {
 }
 
 .drawer-header {
-  padding: 16px 20px;
+  padding: 14px 20px;
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
@@ -390,17 +589,58 @@ async function handleImportFileChange(ev: Event) {
   background: rgba(16, 185, 129, 0.12) !important;
 }
 
-.import-err {
-  padding: 8px 20px;
+.status-banner {
+  padding: 7px 20px;
   font-size: 12px;
-  color: #fecaca;
+}
+
+.status-banner.ok {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--success);
+}
+
+.status-banner.err {
   background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
 }
 
 .drawer-body {
-  padding: 16px 20px;
+  padding: 14px 20px;
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
+}
+
+.fx-tab-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fx-apply-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.btn-apply-fx {
+  padding: 6px 14px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: var(--accent);
+  color: #081221;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.btn-apply-fx:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .fx-layout {
@@ -416,29 +656,25 @@ async function handleImportFileChange(ev: Event) {
   gap: 10px;
 }
 
-.fx-card,
-.narrative-card {
+.fx-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 11px;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s;
 }
 
-.fx-card:hover,
-.narrative-card:hover {
+.fx-card:hover {
   background: var(--bg-card-hover);
 }
 
-.fx-card.selected,
-.narrative-card.selected {
+.fx-card.selected {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 
 .fx-card.inspecting {
-  border-color: rgba(129, 140, 248, 0.75);
+  border-color: rgba(129, 140, 248, 0.8);
 }
 
 .fx-card-top {
@@ -449,8 +685,14 @@ async function handleImportFileChange(ev: Event) {
   font-size: 12px;
 }
 
-.fx-card p,
-.narrative-card p {
+.chk-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.fx-card p {
   margin: 6px 0 8px;
   font-size: 11px;
   color: var(--text-secondary);
@@ -568,13 +810,6 @@ async function handleImportFileChange(ev: Event) {
   line-height: 1.4;
 }
 
-.fx-meta {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
 .palette-dots {
   display: flex;
   gap: 4px;
@@ -596,10 +831,131 @@ async function handleImportFileChange(ev: Event) {
   border-radius: 999px;
 }
 
-.narrative-list {
+/* 叙事风格双栏编辑器 */
+.narrative-split {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 14px;
+  height: 100%;
+  min-height: 480px;
+}
+
+.nar-left {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.nar-style-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  cursor: pointer;
+}
+
+.nar-style-item.active {
+  border-color: var(--accent);
+  background: var(--bg-card-hover);
+}
+
+.nar-style-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+}
+
+.active-dot {
+  font-size: 10px;
+  color: var(--success);
+  font-weight: 700;
+}
+
+.nar-style-btns {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+}
+
+.file-tree {
+  margin-top: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tree-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.file-item {
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 4px;
+}
+
+.file-item:hover {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.file-item.active {
+  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
+
+.nar-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.editor-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.code-editor {
+  flex: 1;
+  min-height: 420px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.55;
+  resize: none;
+}
+
+.loading-tip {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 20px;
 }
 
 .create-form {

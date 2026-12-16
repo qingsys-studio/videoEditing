@@ -41,7 +41,7 @@ import zipfile
 import yaml
 
 from engine.fx_library import get_fx_style, list_fx_styles, recommend_fx_style, resolve_fx_library_dir
-from engine.llm_adapter import load_llm_config
+from engine.llm_adapter import OpenAICompatibleAdapter, load_llm_config
 from engine.motion_graphics_runner import load_motion_studio_config
 from engine.stage_handlers import (
     IMAGE_EXTS,
@@ -62,7 +62,7 @@ from engine.state_machine import (
 from engine.style_registry import discover_styles, resolve_style
 
 
-ENGINE_VERSION = "0.2.0-step-b1"
+ENGINE_VERSION = "0.1.7"
 
 
 class EventBus:
@@ -290,8 +290,35 @@ class StudioRuntimeContext:
             )
         return items
 
+    def _recent_workspaces_file(self) -> Path:
+        local_app = os.environ.get("LOCALAPPDATA") or str(Path.home())
+        return Path(local_app) / "ClipForgeStudio" / "recent-workspaces.json"
+
+    def get_recent_workspaces(self) -> List[str]:
+        rf = self._recent_workspaces_file()
+        if not rf.is_file():
+            return []
+        try:
+            data = json.loads(rf.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [str(p) for p in data if isinstance(p, str) and Path(p).is_dir()][:8]
+        except Exception:  # noqa: BLE001
+            pass
+        return []
+
+    def _record_recent_workspace(self, ws: Path) -> None:
+        try:
+            rf = self._recent_workspaces_file()
+            rf.parent.mkdir(parents=True, exist_ok=True)
+            cur = [p for p in self.get_recent_workspaces() if p.lower() != str(ws.resolve()).lower()]
+            cur.insert(0, str(ws.resolve()))
+            rf.write_text(json.dumps(cur[:8], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception:  # noqa: BLE001
+            pass
+
     def get_workspace_snapshot(self, workspace_root: Optional[Path] = None) -> Dict[str, Any]:
         ws = (workspace_root or self.active_workspace)
+        recent = self.get_recent_workspaces()
         if ws is None:
             return {
                 "opened": False,
@@ -303,6 +330,7 @@ class StudioRuntimeContext:
                 "final_artifact": None,
                 "chat_history": [],
                 "pipeline_running": self.is_pipeline_running,
+                "recent_workspaces": recent,
             }
         ws = ws.resolve()
         brief = self._load_brief(ws)
@@ -354,6 +382,7 @@ class StudioRuntimeContext:
             "final_artifact": final_artifact,
             "chat_history": self._load_chat_history(ws),
             "pipeline_running": self.is_pipeline_running,
+            "recent_workspaces": recent,
         }
 
     def open_or_update_workspace(self, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -462,13 +491,22 @@ class StudioRuntimeContext:
                     "target": round(dur, 1),
                 }
 
-        fx_style = payload.get("fx_style")
-        if fx_style is not None or is_new:
-            fx_req = str(fx_style or "auto").strip()
-            brief["editing"]["fx_style"] = fx_req
+        fx_styles_in = payload.get("fx_styles")
+        fx_style_in = payload.get("fx_style")
+        if fx_styles_in is not None or fx_style_in is not None or is_new:
+            if isinstance(fx_styles_in, list):
+                cleaned_fx = [str(x).strip() for x in fx_styles_in if str(x).strip()]
+            elif fx_style_in is not None:
+                cleaned_fx = [str(fx_style_in).strip()] if str(fx_style_in).strip() else ["auto"]
+            else:
+                cleaned_fx = ["auto"]
+            if not cleaned_fx:
+                cleaned_fx = ["auto"]
+            brief["editing"]["fx_styles"] = cleaned_fx
+            brief["editing"]["fx_style"] = "auto" if (len(cleaned_fx) == 1 and cleaned_fx[0].lower() == "auto") else cleaned_fx[0]
             ctx_txt = str(((brief.get("content") or {}).get("project_context") or {}).get("summary_text") or "")
             goal_txt = str((brief.get("production") or {}).get("description") or "")
-            fx_rec = recommend_fx_style(self.workflow_root, f"{goal_txt} {ctx_txt}", fx_req)
+            fx_rec = recommend_fx_style(self.workflow_root, f"{goal_txt} {ctx_txt}", brief["editing"]["fx_style"])
             if fx_rec is not None:
                 brief["editing"]["fx_style_recommended"] = fx_rec.style_id
 
@@ -507,6 +545,7 @@ class StudioRuntimeContext:
             )
 
         self.set_active_workspace(ws)
+        self._record_recent_workspace(ws)
         snap = self.get_workspace_snapshot(ws)
         self.event_bus.publish("workspace_updated", {"workspace_root": str(ws)})
         return snap
@@ -616,9 +655,13 @@ class StudioRuntimeContext:
     def _llm_config_path(self) -> Path:
         return self.workflow_root / "runtime" / "llm-config.yaml"
 
+    def _motion_studio_config_path(self) -> Path:
+        return self.workflow_root / "runtime" / "motion-studio.yaml"
+
     def get_settings(self) -> Dict[str, Any]:
         ws = self.active_workspace
         llm_cfg = load_llm_config(workspace_root=ws, workflow_root=self.workflow_root)
+        ms_cfg = load_motion_studio_config(workspace_root=ws, workflow_root=self.workflow_root)
         st_path = self._studio_settings_path()
         st_doc: Dict[str, Any] = {}
         if st_path.is_file():
@@ -639,6 +682,15 @@ class StudioRuntimeContext:
             except Exception:  # noqa: BLE001
                 llm_yaml_vision = ""
         vision_model = getattr(llm_cfg, "vision_model", "") or llm_yaml_vision or os.environ.get("VEW_VISION_MODEL", "") or llm_cfg.model
+
+        # 解析 MotionStudio 目录路径（方便前端展示与编辑）
+        ms_dir = ""
+        if ms_cfg.cli_command:
+            m = re.search(r'"([^"]+cli\.mjs)"|(\S+cli\.mjs)', ms_cfg.cli_command, re.IGNORECASE)
+            if m:
+                cli_f = Path(m.group(1) or m.group(2))
+                ms_dir = str(cli_f.parent)
+
         return {
             "llm": {
                 "api_key_set": bool(raw_key),
@@ -646,6 +698,12 @@ class StudioRuntimeContext:
                 "base_url": llm_cfg.base_url,
                 "model": llm_cfg.model,
                 "vision_model": vision_model,
+            },
+            "motion_studio": {
+                "ready": bool(ms_cfg.cli_command),
+                "cli_dir": ms_dir,
+                "cli_command": ms_cfg.cli_command,
+                "source": ms_cfg.source,
             },
             "tts": {
                 "voice": str(st_doc.get("tts_voice") or os.environ.get("VEW_TTS_VOICE") or "zh-CN-YunxiNeural"),
@@ -662,6 +720,7 @@ class StudioRuntimeContext:
     def save_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         llm_in = payload.get("llm") if isinstance(payload.get("llm"), dict) else payload
         tts_in = payload.get("tts") if isinstance(payload.get("tts"), dict) else payload
+        ms_in = payload.get("motion_studio") if isinstance(payload.get("motion_studio"), dict) else {}
 
         llm_path = self._llm_config_path()
         llm_path.parent.mkdir(parents=True, exist_ok=True)
@@ -687,6 +746,25 @@ class StudioRuntimeContext:
 
         llm_path.write_text(yaml.safe_dump(existing_llm, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
+        # 保存 MotionStudio 路径配置
+        if "cli_dir" in ms_in or "cli_command" in ms_in:
+            ms_path = self._motion_studio_config_path()
+            ms_path.parent.mkdir(parents=True, exist_ok=True)
+            cli_dir_raw = str(ms_in.get("cli_dir") or "").strip()
+            cli_cmd_raw = str(ms_in.get("cli_command") or "").strip()
+            final_cmd = ""
+            if cli_dir_raw:
+                p = Path(cli_dir_raw)
+                cli_mjs = p if p.name.lower() == "cli.mjs" else (p / "cli.mjs")
+                final_cmd = f'node "{cli_mjs}"'
+            elif cli_cmd_raw:
+                final_cmd = cli_cmd_raw
+            if final_cmd:
+                ms_path.write_text(
+                    yaml.safe_dump({"cli_command": final_cmd, "timeout_seconds": 180}, allow_unicode=True, sort_keys=False),
+                    encoding="utf-8",
+                )
+
         st_path = self._studio_settings_path()
         st_doc: Dict[str, Any] = {}
         if st_path.is_file():
@@ -703,6 +781,120 @@ class StudioRuntimeContext:
 
         self.event_bus.publish("settings_updated", {"llm_configured": bool(existing_llm.get("api_key"))})
         return {"saved": True, "settings": self.get_settings(), "health": self.get_health()}
+
+    # ------------------------------------------------------------------
+    # 叙事剪辑风格（L2 Styles）可视化浏览、在线编辑与 ZIP 导入导出
+    # ------------------------------------------------------------------
+    def _resolve_narrative_style_dir(self, style_id: str) -> Path:
+        desc = resolve_style(
+            style_id=style_id.strip(),
+            workspace_root=self.active_workspace,
+            workflow_root=self.workflow_root,
+        )
+        return desc.root_dir
+
+    def list_narrative_style_files(self, style_id: str) -> Dict[str, Any]:
+        root_dir = self._resolve_narrative_style_dir(style_id)
+        files: List[Dict[str, Any]] = []
+        allowed_exts = {".md", ".yaml", ".yml", ".json", ".txt"}
+        for p in sorted(root_dir.rglob("*")):
+            if not p.is_file() or p.suffix.lower() not in allowed_exts:
+                continue
+            rel = str(p.relative_to(root_dir)).replace("\\", "/")
+            files.append(
+                {
+                    "rel_path": rel,
+                    "content": p.read_text(encoding="utf-8", errors="replace"),
+                }
+            )
+        return {"style_id": style_id, "root_dir": str(root_dir), "files": files}
+
+    def save_narrative_style_file(self, style_id: str, rel_path: str, content: str) -> Dict[str, Any]:
+        root_dir = self._resolve_narrative_style_dir(style_id).resolve()
+        clean_rel = rel_path.strip().replace("\\", "/").lstrip("/")
+        if not clean_rel or ".." in clean_rel.split("/"):
+            raise ValueError(f"非法相对路径: {rel_path}")
+        target = (root_dir / clean_rel).resolve()
+        try:
+            target.relative_to(root_dir)
+        except ValueError as exc:
+            raise ValueError("路径越界，禁止写入风格目录之外") from exc
+
+        # 若为 YAML 文件则严格校验语法
+        if target.suffix.lower() in (".yaml", ".yml"):
+            try:
+                yaml.safe_load(content)
+            except yaml.YAMLError as exc:
+                raise ValueError(f"YAML 语法校验失败: {exc}") from exc
+        elif target.suffix.lower() == ".json":
+            try:
+                json.loads(content)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"JSON 语法校验失败: {exc}") from exc
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        self.event_bus.publish("skills_updated", {"narrative_style_id": style_id, "file": clean_rel})
+        return {"saved": True, "style_id": style_id, "rel_path": clean_rel}
+
+    def export_narrative_style_zip(self, style_id: str) -> Dict[str, Any]:
+        root_dir = self._resolve_narrative_style_dir(style_id).resolve()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for p in sorted(root_dir.rglob("*")):
+                if p.is_file():
+                    arc = str(p.relative_to(root_dir)).replace("\\", "/")
+                    zf.write(p, arcname=arc)
+        return {
+            "style_id": style_id,
+            "filename": f"{style_id}.narrative-style.zip",
+            "zip_base64": base64.b64encode(buf.getvalue()).decode("ascii"),
+        }
+
+    def import_narrative_style_zip(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        b64 = str(payload.get("zip_base64") or "").strip()
+        if not b64:
+            raise ValueError("缺少 zip_base64 内容")
+        raw = base64.b64decode(b64)
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+            names = [n.replace("\\", "/").lstrip("/") for n in zf.namelist() if not n.endswith("/")]
+            if not any(n.endswith("SKILL.md") for n in names) or not any(n.endswith("style-profile.yaml") for n in names):
+                raise ValueError("叙事风格 ZIP 包必须包含 SKILL.md 与 style-profile.yaml")
+
+            # 自动剥离可能存在的单一顶层目录前缀
+            first_segs = {n.split("/")[0] for n in names if "/" in n}
+            strip_prefix = ""
+            if len(first_segs) == 1 and all("/" in n for n in names):
+                strip_prefix = next(iter(first_segs)) + "/"
+
+            raw_id = str(payload.get("style_id") or "").strip().lower()
+            if not raw_id:
+                for n in names:
+                    if n.endswith("style-profile.yaml"):
+                        prof = yaml.safe_load(zf.read(n).decode("utf-8")) or {}
+                        raw_id = str(prof.get("style_id") or "").strip().lower()
+                        break
+            if not raw_id and strip_prefix:
+                raw_id = strip_prefix.rstrip("/").lower()
+            if not re.match(r"^[a-z0-9][a-z0-9_-]{1,48}$", raw_id):
+                raise ValueError(f"无法解析合法的 style_id: {raw_id}")
+
+            target_dir = (self.workflow_root / "styles" / raw_id).resolve()
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for orig_name in zf.namelist():
+                if orig_name.endswith("/"):
+                    continue
+                norm = orig_name.replace("\\", "/").lstrip("/")
+                rel = norm[len(strip_prefix) :] if (strip_prefix and norm.startswith(strip_prefix)) else norm
+                if not rel or ".." in rel.split("/"):
+                    continue
+                dest = (target_dir / rel).resolve()
+                dest.relative_to(target_dir)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(zf.read(orig_name))
+
+        self.event_bus.publish("skills_updated", {"narrative_style_id": raw_id})
+        return {"imported": True, "style_id": raw_id}
 
     def test_llm_connection(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         llm_in = payload.get("llm") if isinstance(payload.get("llm"), dict) else payload
@@ -1007,11 +1199,132 @@ class StudioRuntimeContext:
         threading.Thread(target=_worker, daemon=True).start()
         return {"started": True, "action": action, "workspace_root": str(ws)}
 
+    def _parse_intent_json(self, raw_text: str) -> Dict[str, Any]:
+        """从 LLM 输出中提取结构化意图决策 JSON。"""
+        cleaned = raw_text.strip()
+        m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+        if m:
+            cleaned = m.group(1)
+        else:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+            if start != -1 and end != -1 and end > start:
+                cleaned = cleaned[start : end + 1]
+        parsed = json.loads(cleaned)
+        if not isinstance(parsed, dict):
+            raise ValueError("意图决策不是 JSON 对象")
+        return parsed
+
+    def _run_plan_blueprint_sync(self, ws: Path, dry_run: bool = False) -> Tuple[str, Optional[Dict[str, Any]], str]:
+        """运行状态机至 stage2_blueprint，返回 (action_taken, blueprint, summary_text)。"""
+        if not self._pipeline_lock.acquire(blocking=False):
+            return "busy", None, "当前已有流水线任务正在后台执行，请稍候完成后再试。"
+        self._set_pipeline_running(True)
+        try:
+            sm = PipelineStateMachine(workspace_root=ws, workflow_root=self.workflow_root)
+            brief = self._load_brief(ws)
+            sm.initialize_state(
+                production_id=str((brief.get("production") or {}).get("id") or ws.name),
+                style_id=str((brief.get("editing") or {}).get("skill") or "product-launch-kinetic"),
+                overwrite=True,
+            )
+            llm_cfg = load_llm_config(workspace_root=ws, workflow_root=self.workflow_root)
+            use_dry = dry_run or (
+                not llm_cfg.api_key
+                and not os.environ.get("VEW_LLM_MOCK_FILE")
+                and not (resolve_production_dir(ws) / "edit-blueprint.yaml").is_file()
+            )
+            sm.run(pause_after="stage2_blueprint", dry_run=use_dry)
+            summary = sm.get_status_summary()
+            self.event_bus.publish("pipeline_state", summary)
+            attached_bp = self._load_blueprint(ws)
+            if summary.get("status") == STATUS_WAITING_APPROVAL and attached_bp:
+                shots_n = len(((attached_bp.get("assembly_plan") or {}).get("shots") or []))
+                beats_n = len(attached_bp.get("beats") or [])
+                reasoning = str(attached_bp.get("style_reasoning") or "").strip()
+                if not reasoning:
+                    fx_list = (self._load_brief(ws).get("editing") or {}).get("fx_styles") or ["auto"]
+                    fx_rec = (self._load_brief(ws).get("editing") or {}).get("fx_style_recommended") or "tech-cyber-telemetry"
+                    reasoning = (
+                        f"已按所选风格组合 `{', '.join(fx_list)}` 规划分镜。"
+                        if fx_list != ["auto"]
+                        else f"综合项目背景与素材特征，系统自动选用主风格 `{fx_rec}` 并按幕进行三维光影变奏。"
+                    )
+                msg = (
+                    f"已完成素材审计与分镜规划（共 {beats_n} 幕 / {shots_n} 镜），流水线已挂起在 `stage2_blueprint` 等待你的确认。\n"
+                    f"【AI 风格选型推理】{reasoning}\n"
+                    "请直接在下方分镜卡片核对口播文案、时长与特效风格，点击「确认分镜并开始渲染」即可出片。"
+                )
+                return "blueprint_ready", attached_bp, msg
+            err = (summary.get("last_error") or {}).get("message") or "未知错误"
+            return "pipeline_failed", attached_bp, f"分镜规划未通过门禁：{err}"
+        finally:
+            self._set_pipeline_running(False)
+            self._pipeline_lock.release()
+
+    def _call_llm_director_router(self, ws: Path, history: List[Dict[str, Any]], user_text: str) -> Dict[str, Any]:
+        """调用真实 LLM（或 VEW_CHAT_MOCK_FILE 测试桩）输出结构化意图决策 JSON。"""
+        chat_mock_file = str(os.environ.get("VEW_CHAT_MOCK_FILE") or "").strip()
+        if chat_mock_file and Path(chat_mock_file).is_file():
+            raw = Path(chat_mock_file).read_text(encoding="utf-8")
+            return self._parse_intent_json(raw)
+
+        llm_cfg = load_llm_config(workspace_root=ws, workflow_root=self.workflow_root)
+        adapter = OpenAICompatibleAdapter(config=llm_cfg)
+        skills = self.list_all_skills()
+        fx_catalog = [f"{x['id']} ({x['display_name']}): {x['summary']}" for x in skills["fx_styles"]]
+        nar_catalog = [f"{x['style_id']} ({x['display_name']})" for x in skills["narrative_styles"]]
+        brief = self._load_brief(ws)
+        bp = self._load_blueprint(ws)
+        sm_status = "IDLE"
+        if (resolve_production_dir(ws) / "pipeline-state.json").is_file():
+            try:
+                sm_status = PipelineStateMachine(workspace_root=ws, workflow_root=self.workflow_root).get_status_summary().get("status") or "IDLE"
+            except Exception:  # noqa: BLE001
+                sm_status = "IDLE"
+
+        system_prompt = (
+            "你是 ClipForge Studio 的专业 AI 视频导演中枢。请根据当前工作空间状态、可用风格库与用户自然语言指令，\n"
+            "严格输出一个 JSON 对象（不要输出 Markdown 以外的多余解释），格式如下：\n"
+            "{\n"
+            '  "reply": "用专业、自然、简洁的简体中文回复用户，说明你的导演判断和即将执行的动作",\n'
+            '  "action": "none | plan_blueprint | modify_blueprint | approve_and_render | update_settings",\n'
+            '  "params": {\n'
+            '    "duration_sec": 20,\n'
+            '    "fx_styles": ["anime-cel-kinetic"],\n'
+            '    "style_id": "product-launch-kinetic",\n'
+            '    "goal": "本次视频目标描述",\n'
+            '    "shot_edits": [{"shot_index": 2, "duration_sec": 2.0, "fx_style": "anime-cel-kinetic", "narration_text": "..."}]\n'
+            "  }\n"
+            "}\n\n"
+            "决策规则：\n"
+            "1. 用户提出创作/生成/制作/重做视频或分镜需求（如“用二次元风格做一个20秒视频”），必须输出 action='plan_blueprint'，并在 params 中提取 duration_sec、fx_styles（可多选数组）、goal。\n"
+            "2. 用户要求修改已有分镜中的某镜时长/特效风格/口播，输出 action='modify_blueprint' 并在 params.shot_edits 中填写 1-based shot_index 与变更字段。\n"
+            "3. 用户明确同意分镜并要求开始渲染/出片，输出 action='approve_and_render'。\n"
+            "4. 用户仅调整画幅/风格/字幕等设置但不立即生成分镜，输出 action='update_settings'。\n"
+            "5. 纯咨询、头脑风暴或闲聊，输出 action='none' 并给出有洞察力的专业导演建议。\n\n"
+            f"当前工作空间状态: status={sm_status}, has_blueprint={bp is not None}, current_fx={((brief.get('editing') or {}).get('fx_styles') or ['auto'])}\n"
+            "可用叙事风格 (style_id):\n- " + "\n- ".join(nar_catalog) + "\n"
+            "可用场景特效风格 (fx_styles):\n- " + "\n- ".join(fx_catalog)
+        )
+
+        messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        for h in history[-8:]:
+            role = h.get("role")
+            content = str(h.get("content") or "").strip()
+            if role in ("user", "assistant") and content:
+                messages.append({"role": role, "content": content[:1200]})
+        if not messages or messages[-1].get("content") != user_text:
+            messages.append({"role": "user", "content": user_text})
+
+        raw_reply = adapter.chat_completions(messages=messages, temperature=0.2)
+        return self._parse_intent_json(raw_reply)
+
     def handle_director_chat(self, message: str, dry_run: bool = False) -> Dict[str, Any]:
-        """AI 导演对话中枢：识别意图并驱动分镜生成、单镜修改或流水线放行。"""
+        """AI 导演对话中枢：已配置 LLM 时走真实 LLM 结构化意图路由；未配置时清晰引导设置模型。"""
         ws = self.active_workspace
         if ws is None:
-            raise ValueError("请先在左侧边栏打开或初始化一个工作空间")
+            raise ValueError("请先在左侧边栏选择或新建一个工作空间")
 
         text = message.strip()
         if not text:
@@ -1026,123 +1339,121 @@ class StudioRuntimeContext:
         }
         history.append(user_msg)
 
+        llm_cfg = load_llm_config(workspace_root=ws, workflow_root=self.workflow_root)
+        has_llm_router = bool(llm_cfg.api_key or os.environ.get("VEW_CHAT_MOCK_FILE"))
+
         reply_text = ""
         action_taken = "reply"
         attached_blueprint: Optional[Dict[str, Any]] = None
 
-        # 1) 识别单镜修改指令（如“把第 2 镜换成二次元风，缩短到 2 秒”）
-        shot_match = re.search(r"第\s*(\d+)\s*镜", text)
-        if shot_match and self._load_blueprint(ws) is not None:
-            shot_idx = int(shot_match.group(1)) - 1
-            bp = self._load_blueprint(ws) or {}
-            shots = ((bp.get("assembly_plan") or {}).get("shots") or [])
-            if 0 <= shot_idx < len(shots):
-                shot = shots[shot_idx]
-                changes: List[str] = []
-                # 检测时长调整
-                dur_m = re.search(r"(\d+(?:\.\d+)?)\s*秒", text)
-                if dur_m:
-                    new_dur = max(0.8, float(dur_m.group(1)))
-                    shot["duration_sec"] = new_dur
-                    shot["timeline_duration_sec"] = new_dur
-                    changes.append(f"时长调整为 {new_dur}s")
-                # 检测特效风格切换
-                fx_rec = recommend_fx_style(self.workflow_root, context_text=text, requested_fx_style="auto")
-                if fx_rec is not None and any(
-                    k in text.lower()
-                    for k in ("风", "特效", "二次元", "动漫", "体素", "游戏", "工业", "cad", "温暖", "生活", "儿童", "积木", "科技", "遥测")
-                ):
-                    ms = shot.setdefault("motion_spec", {})
-                    ms["fx_style"] = fx_rec.style_id
-                    ms["lookdev_preset"] = fx_rec.style_id
-                    changes.append(f"特效风格切换为 `{fx_rec.style_id}`（{fx_rec.display_name}）")
-                if changes:
-                    self.save_blueprint(bp)
-                    attached_blueprint = bp
-                    action_taken = "blueprint_edited"
-                    reply_text = (
-                        f"已按你的导演指令更新第 {shot_idx + 1} 镜（`{shot.get('shot_id')}`）："
-                        + "、".join(changes)
-                        + "。你可以在下方分镜卡片中继续微调，或点击「确认分镜并开始渲染」。"
-                    )
+        if has_llm_router:
+            try:
+                decision = self._call_llm_director_router(ws, history, text)
+            except Exception as exc:  # noqa: BLE001
+                decision = {"reply": f"AI 导演模型调用失败：{exc}", "action": "none", "params": {}}
 
-        # 2) 识别确认审批 / 开始渲染意图
-        if not reply_text and any(k in text for k in ("确认分镜", "开始渲染", "批准", "放行")):
-            sm = PipelineStateMachine(workspace_root=ws, workflow_root=self.workflow_root)
-            summary = sm.get_status_summary()
-            if summary.get("status") == STATUS_WAITING_APPROVAL:
-                self.start_pipeline_async(action="approve", note=text, dry_run=dry_run)
-                action_taken = "pipeline_approved"
-                reply_text = "已放行分镜审批门禁，正在后台执行 TTS 配音对齐、3D 特效渲染与成片合成，请在右侧面板实时查看进度。"
-            else:
-                self.start_pipeline_async(action="run", dry_run=dry_run)
-                action_taken = "pipeline_started"
-                reply_text = "已启动全链路后台渲染，请在右侧面板查看各阶段进度。"
+            llm_reply = str(decision.get("reply") or "").strip()
+            intent_action = str(decision.get("action") or "none").strip().lower()
+            params = decision.get("params") if isinstance(decision.get("params"), dict) else {}
 
-        # 3) 识别创作 / 生成分镜意图
-        if not reply_text and any(k in text for k in ("生成", "制作", "宣发", "分镜", "分析素材", "规划", "重渲")):
-            # 解析可选时长与 FX 风格关键词更新 brief.yaml
-            patch: Dict[str, Any] = {"workspace_root": str(ws), "goal": text}
-            dur_m = re.search(r"(\d+(?:\.\d+)?)\s*秒", text)
-            if dur_m:
-                patch["duration"] = float(dur_m.group(1))
-            if any(k in text.lower() for k in ("二次元", "动漫", "体素", "游戏", "工业", "cad", "温暖", "生活", "儿童", "积木", "科技", "遥测")):
-                fx_rec = recommend_fx_style(self.workflow_root, context_text=text, requested_fx_style="auto")
-                if fx_rec is not None:
-                    patch["fx_style"] = fx_rec.style_id
-            self.open_or_update_workspace(patch)
+            if intent_action == "plan_blueprint":
+                patch: Dict[str, Any] = {"workspace_root": str(ws)}
+                if params.get("goal"):
+                    patch["goal"] = str(params["goal"])
+                else:
+                    patch["goal"] = text
+                if params.get("duration_sec"):
+                    patch["duration"] = float(params["duration_sec"])
+                if isinstance(params.get("fx_styles"), list) and params["fx_styles"]:
+                    patch["fx_styles"] = [str(x).strip() for x in params["fx_styles"] if str(x).strip()]
+                elif params.get("fx_style"):
+                    patch["fx_styles"] = [str(params["fx_style"]).strip()]
+                if params.get("style_id"):
+                    patch["style_id"] = str(params["style_id"]).strip()
+                self.open_or_update_workspace(patch)
 
-            # 同步执行至 stage2_blueprint（通常 < 10s），使对话流立即内嵌分镜审批卡片
-            if self._pipeline_lock.acquire(blocking=False):
-                self._set_pipeline_running(True)
-                try:
-                    sm = PipelineStateMachine(workspace_root=ws, workflow_root=self.workflow_root)
-                    # 重置状态以便重新规划分镜
-                    brief = self._load_brief(ws)
-                    sm.initialize_state(
-                        production_id=str((brief.get("production") or {}).get("id") or ws.name),
-                        style_id=str((brief.get("editing") or {}).get("skill") or "product-launch-kinetic"),
-                        overwrite=True,
-                    )
-                    # 若工作区无旧蓝图且未配置 LLM/Mock，允许 dry_run 兜底避免卡死
-                    llm_cfg = load_llm_config(workspace_root=ws, workflow_root=self.workflow_root)
-                    use_dry = dry_run or (not llm_cfg.api_key and not os.environ.get("VEW_LLM_MOCK_FILE") and not (resolve_production_dir(ws) / "edit-blueprint.yaml").is_file())
-                    sm.run(pause_after="stage2_blueprint", dry_run=use_dry)
-                    summary = sm.get_status_summary()
-                    self.event_bus.publish("pipeline_state", summary)
-                    attached_blueprint = self._load_blueprint(ws)
-                    if summary.get("status") == STATUS_WAITING_APPROVAL and attached_blueprint:
-                        action_taken = "blueprint_ready"
-                        shots_n = len(((attached_blueprint.get("assembly_plan") or {}).get("shots") or []))
-                        beats_n = len(attached_blueprint.get("beats") or [])
-                        reasoning = str(attached_blueprint.get("style_reasoning") or "").strip()
-                        if not reasoning:
-                            brief_now = self._load_brief(ws)
-                            fx_rec = (brief_now.get("editing") or {}).get("fx_style_recommended") or "tech-cyber-telemetry"
-                            reasoning = f"综合项目背景与素材特征，系统自动选用主风格 `{fx_rec}` 并按幕进行三维光影变奏。"
-                        reply_text = (
-                            f"已完成素材审计与分镜规划（共 {beats_n} 幕 / {shots_n} 镜），流水线已挂起在 `stage2_blueprint` 等待你的确认。\n"
-                            f"【AI 风格选型推理】{reasoning}\n"
-                            "请直接在下方分镜卡片核对口播文案、时长与特效风格，点击「确认分镜并开始渲染」即可出片。"
-                        )
+                act, bp_out, plan_summary = self._run_plan_blueprint_sync(ws, dry_run=dry_run)
+                action_taken = act
+                attached_blueprint = bp_out
+                reply_text = f"{llm_reply}\n\n{plan_summary}" if llm_reply else plan_summary
+
+            elif intent_action == "modify_blueprint":
+                bp = self._load_blueprint(ws)
+                if bp is None:
+                    reply_text = llm_reply or "当前工作空间还没有可修改的分镜蓝图，请先让我为你生成分镜。"
+                else:
+                    shots = ((bp.get("assembly_plan") or {}).get("shots") or [])
+                    beats = bp.get("beats") or []
+                    edits = params.get("shot_edits") if isinstance(params.get("shot_edits"), list) else []
+                    applied_notes: List[str] = []
+                    for ed in edits:
+                        if not isinstance(ed, dict):
+                            continue
+                        idx = int(ed.get("shot_index") or 1) - 1
+                        if 0 <= idx < len(shots):
+                            sh = shots[idx]
+                            if ed.get("duration_sec"):
+                                nd = max(0.8, float(ed["duration_sec"]))
+                                sh["duration_sec"] = nd
+                                sh["timeline_duration_sec"] = nd
+                                applied_notes.append(f"第 {idx + 1} 镜时长 → {nd}s")
+                            if ed.get("fx_style"):
+                                ms = sh.setdefault("motion_spec", {})
+                                ms["fx_style"] = str(ed["fx_style"]).strip()
+                                ms["lookdev_preset"] = str(ed["fx_style"]).strip()
+                                applied_notes.append(f"第 {idx + 1} 镜风格 → `{ms['fx_style']}`")
+                            if ed.get("narration_text"):
+                                bid = sh.get("beat_id")
+                                for b in beats:
+                                    if isinstance(b, dict) and b.get("beat_id") == bid:
+                                        b["narration_text"] = str(ed["narration_text"]).strip()
+                                        applied_notes.append(f"第 {idx + 1} 镜口播已更新")
+                    if applied_notes:
+                        self.save_blueprint(bp)
+                        attached_blueprint = bp
+                        action_taken = "blueprint_edited"
+                        reply_text = (llm_reply + "\n" if llm_reply else "") + "已落盘修改：" + "；".join(applied_notes) + "。"
                     else:
-                        action_taken = "pipeline_failed"
-                        err = (summary.get("last_error") or {}).get("message") or "未知错误"
-                        reply_text = f"分镜规划未通过门禁：{err}"
-                finally:
-                    self._set_pipeline_running(False)
-                    self._pipeline_lock.release()
-            else:
-                reply_text = "当前已有流水线任务正在后台执行，请稍候完成后再试。"
+                        reply_text = llm_reply or "未识别到具体镜头变更字段，请直接在下方分镜卡片微调。"
 
-        # 4) 兜底智能导演回复
-        if not reply_text:
-            brief = self._load_brief(ws)
-            fx_rec = (brief.get("editing") or {}).get("fx_style_recommended") or "tech-cyber-telemetry"
-            reply_text = (
-                f"已收到你的导演备注。当前工作空间已绑定素材目录，推荐特效风格为 `{fx_rec}`。"
-                "你可以直接说「分析素材并生成 20 秒产品宣发分镜」，或在生成后说「把第 2 镜换成工业 CAD 蓝图风，缩短到 2.5 秒」。"
-            )
+            elif intent_action == "approve_and_render":
+                sm = PipelineStateMachine(workspace_root=ws, workflow_root=self.workflow_root)
+                summary = sm.get_status_summary()
+                if summary.get("status") == STATUS_WAITING_APPROVAL:
+                    self.start_pipeline_async(action="approve", note=text, dry_run=dry_run)
+                    action_taken = "pipeline_approved"
+                else:
+                    self.start_pipeline_async(action="run", dry_run=dry_run)
+                    action_taken = "pipeline_started"
+                reply_text = llm_reply or "已启动后台全链路渲染，请在右侧面板实时查看进度。"
+
+            elif intent_action == "update_settings":
+                patch = {"workspace_root": str(ws)}
+                if isinstance(params.get("fx_styles"), list) and params["fx_styles"]:
+                    patch["fx_styles"] = params["fx_styles"]
+                if params.get("duration_sec"):
+                    patch["duration"] = float(params["duration_sec"])
+                if params.get("style_id"):
+                    patch["style_id"] = str(params["style_id"])
+                self.open_or_update_workspace(patch)
+                action_taken = "settings_updated"
+                reply_text = llm_reply or "已更新当前工作空间创作参数。"
+            else:
+                action_taken = "reply"
+                reply_text = llm_reply or "已理解你的想法，随时告诉我你想生成的视频方向或风格偏好。"
+        else:
+            # 未配置真实 LLM（但允许离线测试通过 VEW_LLM_MOCK_FILE 跑蓝图生成）
+            if os.environ.get("VEW_LLM_MOCK_FILE") and any(k in text for k in ("生成", "制作", "分镜", "分析素材")):
+                act, bp_out, plan_summary = self._run_plan_blueprint_sync(ws, dry_run=dry_run)
+                action_taken = act
+                attached_blueprint = bp_out
+                reply_text = plan_summary
+            else:
+                action_taken = "llm_required"
+                reply_text = (
+                    "当前尚未配置大语言模型（LLM API Key），AI 导演对话路由暂不可用。\n"
+                    "请点击右上角「LLM 未配置 · 点击设置」填写模型配置并保存，随后即可用自然语言直接指挥规划分镜、混搭特效与渲染成片。"
+                )
 
         assistant_msg: Dict[str, Any] = {
             "id": f"a-{int(time.time() * 1000)}",
@@ -1181,7 +1492,7 @@ def create_studio_server(
 
         def _send_cors_headers(self) -> None:
             self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
             self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
 
@@ -1320,12 +1631,38 @@ def create_studio_server(
                 elif path.startswith("/api/skills/fx/") and path.endswith("/export"):
                     sid = path[len("/api/skills/fx/") : -len("/export")].strip("/")
                     self._send_json(HTTPStatus.OK, ctx.export_fx_style(sid))
+                elif path.startswith("/api/styles/") and path.endswith("/files"):
+                    sid = path[len("/api/styles/") : -len("/files")].strip("/")
+                    self._send_json(HTTPStatus.OK, ctx.list_narrative_style_files(sid))
+                elif path.startswith("/api/styles/") and path.endswith("/export"):
+                    sid = path[len("/api/styles/") : -len("/export")].strip("/")
+                    self._send_json(HTTPStatus.OK, ctx.export_narrative_style_zip(sid))
                 elif path == "/api/media/stream":
                     self._handle_media_stream(query)
                 elif path == "/api/pipeline/events":
                     self._handle_sse_events()
                 else:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知接口: {path}"})
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+
+        def do_PUT(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            try:
+                payload = self._read_json_body()
+                if path.startswith("/api/styles/") and path.endswith("/file"):
+                    sid = path[len("/api/styles/") : -len("/file")].strip("/")
+                    res = ctx.save_narrative_style_file(
+                        style_id=sid,
+                        rel_path=str(payload.get("rel_path") or ""),
+                        content=str(payload.get("content") or ""),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
+                else:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知接口: {path}"})
+            except (ValueError, FileNotFoundError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception as exc:  # noqa: BLE001
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
 
@@ -1348,6 +1685,8 @@ def create_studio_server(
                     self._send_json(HTTPStatus.OK, ctx.save_custom_fx_style(payload))
                 elif path == "/api/skills/fx/import":
                     self._send_json(HTTPStatus.OK, ctx.import_fx_style(payload))
+                elif path == "/api/styles/import":
+                    self._send_json(HTTPStatus.OK, ctx.import_narrative_style_zip(payload))
                 elif path == "/api/blueprint":
                     bp = payload.get("blueprint") if "blueprint" in payload else payload
                     self._send_json(HTTPStatus.OK, ctx.save_blueprint(bp))
@@ -1405,6 +1744,26 @@ def create_studio_server(
                 else:
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知接口: {path}"})
             except (ValueError, FileNotFoundError, StateMachineError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+
+        def do_PUT(self) -> None:  # noqa: N802
+            parsed = urlparse(self.path)
+            path = parsed.path.rstrip("/") or "/"
+            try:
+                payload = self._read_json_body()
+                if path.startswith("/api/styles/") and path.endswith("/file"):
+                    sid = path[len("/api/styles/") : -len("/file")].strip("/")
+                    res = ctx.save_narrative_style_file(
+                        style_id=sid,
+                        rel_path=str(payload.get("rel_path") or ""),
+                        content=str(payload.get("content") or ""),
+                    )
+                    self._send_json(HTTPStatus.OK, res)
+                else:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"未知接口: {path}"})
+            except (ValueError, FileNotFoundError) as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             except Exception as exc:  # noqa: BLE001
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})

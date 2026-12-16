@@ -96,7 +96,9 @@ class TestStudioApiServer(unittest.TestCase):
             encoding="utf-8",
         )
         self._old_mock = os.environ.get("VEW_LLM_MOCK_FILE")
+        self._old_chat_mock = os.environ.get("VEW_CHAT_MOCK_FILE")
         os.environ["VEW_LLM_MOCK_FILE"] = str(self.mock_bp)
+        self.chat_mock_file = self.root / "chat_intent.json"
 
         self.server, self.ctx = create_studio_server(
             workflow_root=WORKFLOW_ROOT,
@@ -115,6 +117,10 @@ class TestStudioApiServer(unittest.TestCase):
             os.environ.pop("VEW_LLM_MOCK_FILE", None)
         else:
             os.environ["VEW_LLM_MOCK_FILE"] = self._old_mock
+        if self._old_chat_mock is None:
+            os.environ.pop("VEW_CHAT_MOCK_FILE", None)
+        else:
+            os.environ["VEW_CHAT_MOCK_FILE"] = self._old_chat_mock
         self.tmp.cleanup()
 
     def _get_json(self, path: str) -> dict:
@@ -132,7 +138,23 @@ class TestStudioApiServer(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=20) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    def _put_json(self, path: str, payload: dict) -> dict:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}{path}",
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
     def test_full_api_smoke_flow(self) -> None:
+        # 0. 验证新启动默认纯净空白态（不自动加载硬编码演示目录）
+        empty_ws = self._get_json("/api/workspace")
+        self.assertFalse(empty_ws["opened"])
+        self.assertEqual(empty_ws["workspace_root"], "")
+
         # 1. /api/health
         health = self._get_json("/api/health")
         self.assertTrue(health["ok"])
@@ -143,41 +165,72 @@ class TestStudioApiServer(unittest.TestCase):
         self.assertGreaterEqual(len(skills["narrative_styles"]), 2)
         self.assertGreaterEqual(len(skills["fx_styles"]), 6)
 
-        # 3. /api/workspace/open & /api/workspace
+        # 3. /api/workspace/open（测试 FX 多选混搭）& /api/workspace
         snap = self._post_json(
             "/api/workspace/open",
             {
                 "workspace_root": str(self.ws_dir),
                 "media_dir": str(self.media_dir),
                 "aspect": "auto",
-                "fx_style": "auto",
+                "fx_styles": ["anime-cel-kinetic", "tech-cyber-telemetry"],
                 "burn_subtitles": True,
             },
         )
         self.assertTrue(snap["opened"])
         self.assertEqual(snap["brief"]["format"]["width"], 1920)
         self.assertEqual(snap["brief"]["format"]["height"], 1080)
+        self.assertEqual(snap["brief"]["editing"]["fx_styles"], ["anime-cel-kinetic", "tech-cyber-telemetry"])
         self.assertEqual(len(snap["media_assets"]), 2)
 
         snap2 = self._get_json("/api/workspace")
         self.assertEqual(snap2["workspace_root"], str(self.ws_dir.resolve()))
 
-        # 4. /api/chat 生成分镜审批卡片（含 AI 风格推理）+ 自然语言单镜修改
-        chat1 = self._post_json("/api/chat", {"message": "分析素材并生成 18 秒科技产品宣发分镜"})
+        # 4. /api/chat 真实 LLM 意图路由：plan_blueprint -> modify_blueprint
+        self.chat_mock_file.write_text(
+            json.dumps(
+                {
+                    "reply": "收到！已为你切换二次元高能风格并设定 20 秒节奏，正在规划分镜。",
+                    "action": "plan_blueprint",
+                    "params": {
+                        "duration_sec": 20,
+                        "fx_styles": ["anime-cel-kinetic"],
+                        "goal": "用二次元风格做一个20秒视频",
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        os.environ["VEW_CHAT_MOCK_FILE"] = str(self.chat_mock_file)
+        chat1 = self._post_json("/api/chat", {"message": "用二次元风格做一个20秒视频"})
         self.assertEqual(chat1["reply"]["action"], "blueprint_ready")
         self.assertIn("AI 风格选型推理", chat1["reply"]["content"])
         self.assertIsNotNone(chat1["reply"].get("blueprint_card"))
         self.assertEqual(chat1["workspace"]["pipeline_state"]["status"], "WAITING_APPROVAL")
+        self.assertEqual(chat1["workspace"]["brief"]["editing"]["fx_styles"], ["anime-cel-kinetic"])
 
-        # 4.5 /api/settings、FX Skill 导出导演语法、项目背景编辑、素材备注识意
+        # 4.5 /api/settings（含 motion_studio）、FX 导出、背景编辑、素材备注、叙事风格文件读写与 YAML 拦截
         settings = self._get_json("/api/settings")
         self.assertIn("llm", settings)
+        self.assertIn("motion_studio", settings)
         self.assertIn("tts", settings)
 
         exported = self._get_json("/api/skills/fx/tech-cyber-telemetry/export")
         self.assertEqual(exported["schema"], "fx_skill_package_v1")
         self.assertIn("when_to_use", exported["preset"])
         self.assertIn("shot_recipes", exported["preset"])
+
+        # 叙事风格文件浏览、导出与非法 YAML 校验拦截
+        nar_files = self._get_json("/api/styles/product-launch-kinetic/files")
+        self.assertGreaterEqual(len(nar_files["files"]), 3)
+        nar_exp = self._get_json("/api/styles/product-launch-kinetic/export")
+        self.assertTrue(nar_exp["filename"].endswith(".zip"))
+        with self.assertRaises(urllib.error.HTTPError) as yaml_err:
+            self._put_json(
+                "/api/styles/product-launch-kinetic/file",
+                {"rel_path": "style-profile.yaml", "content": "invalid: [yaml: unclosed"},
+            )
+        self.assertEqual(yaml_err.exception.code, 400)
 
         ctx_res = self._post_json("/api/workspace/context", {"content": "# 核心亮点\n- 全空域 60 FPS 实时渲染\n- 毫秒级 HUD 遥测"})
         self.assertTrue(ctx_res["saved"])
@@ -189,6 +242,20 @@ class TestStudioApiServer(unittest.TestCase):
         self.assertTrue(shot1_item["has_real_description"])
         self.assertEqual(shot1_item["semantic_description"], "主界面高空三维航线巡航视角")
 
+        # 测试 modify_blueprint 意图修改第 1 镜
+        self.chat_mock_file.write_text(
+            json.dumps(
+                {
+                    "reply": "已为你将第 1 镜调整为 2 秒并切换为二次元高能风格。",
+                    "action": "modify_blueprint",
+                    "params": {
+                        "shot_edits": [{"shot_index": 1, "duration_sec": 2.0, "fx_style": "anime-cel-kinetic"}]
+                    },
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
         chat2 = self._post_json("/api/chat", {"message": "把第 1 镜换成二次元动漫风，缩短到 2 秒"})
         self.assertEqual(chat2["reply"]["action"], "blueprint_edited")
         edited_shot = chat2["reply"]["blueprint_card"]["assembly_plan"]["shots"][0]

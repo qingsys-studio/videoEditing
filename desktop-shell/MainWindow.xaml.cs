@@ -131,9 +131,8 @@ public partial class MainWindow : Window
                 return args[i + 1];
             }
         }
-        // 若存在本机默认演练工作区则自动预载
-        const string demoWs = @"E:\01_Work\04_Prod\01_Personal\promo-demo\workspace";
-        return Directory.Exists(demoWs) ? demoWs : null;
+        // 新安装/默认启动保持纯净空白态，不自动加载任何硬编码演示目录
+        return null;
     }
 
     private async Task StartPythonBackendAsync()
@@ -259,9 +258,15 @@ public partial class MainWindow : Window
 
             if (msgType == "pick_folder")
             {
+                var dlgTitle = target switch
+                {
+                    "media" => "选择素材目录 (media)",
+                    "motion_studio" => "选择 MotionStudio 渲染器目录 (包含 cli.mjs)",
+                    _ => "选择生产工作空间目录",
+                };
                 var dlg = new OpenFolderDialog
                 {
-                    Title = target == "media" ? "选择素材目录 (media)" : "选择生产工作空间目录",
+                    Title = dlgTitle,
                     Multiselect = false,
                 };
                 if (dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FolderName))

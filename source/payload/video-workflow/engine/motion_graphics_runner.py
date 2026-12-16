@@ -90,7 +90,12 @@ def load_motion_studio_config(
     workflow_root: Optional[Path] = None,
     env: Optional[Dict[str, str]] = None,
 ) -> MotionStudioConfig:
-    """按优先级加载外部 MotionStudio 配置：环境变量 > 工作区配置 > 全局配置。"""
+    """按优先级加载外部 MotionStudio 配置：
+    1. 配置文件 (工作区/全局 runtime/motion-studio.yaml)
+    2. 环境变量 VEW_MOTION_STUDIO_CLI
+    3. 安装目录同级 motion-studio/cli.mjs
+    4. 本机默认位置 D:\\soft\\MotionStudio\\cli.mjs
+    """
     environ = env if env is not None else os.environ
     wf = Path(workflow_root).resolve() if workflow_root is not None else Path(__file__).resolve().parent.parent
 
@@ -117,10 +122,28 @@ def load_motion_studio_config(
             if d.get("timeout_seconds"):
                 timeout = int(d["timeout_seconds"])
 
-    env_cli = str(environ.get("VEW_MOTION_STUDIO_CLI") or "").strip()
-    if env_cli:
-        cli_cmd = env_cli
+    # 环境变量允许覆盖（若显式传入空字符串但未在 yaml 配置则回退自动探测）
+    if not cli_cmd:
+        env_cli = str(environ.get("VEW_MOTION_STUDIO_CLI") or "").strip()
+        if env_cli:
+            cli_cmd = env_cli
+            source = "env:VEW_MOTION_STUDIO_CLI"
+    elif "VEW_MOTION_STUDIO_CLI" in environ and str(environ.get("VEW_MOTION_STUDIO_CLI") or "").strip():
+        # 显式非空环境变量在测试/CLI 场景下优先
+        cli_cmd = str(environ.get("VEW_MOTION_STUDIO_CLI") or "").strip()
         source = "env:VEW_MOTION_STUDIO_CLI"
+
+    # 若仍未配置且未显式禁用自动探测，按安装同级 -> D:\soft\MotionStudio 自动发现
+    disable_auto = str(environ.get("VEW_MOTION_STUDIO_DISABLE_AUTODETECT") or "").strip() == "1"
+    if not cli_cmd and not disable_auto:
+        for cand_cli in (
+            wf.parent / "motion-studio" / "cli.mjs",
+            Path(r"D:\soft\MotionStudio\cli.mjs"),
+        ):
+            if cand_cli.is_file():
+                cli_cmd = f'node "{cand_cli}"'
+                source = f"autodetect:{cand_cli}"
+                break
 
     return MotionStudioConfig(cli_command=cli_cmd, timeout_seconds=timeout, source=source)
 

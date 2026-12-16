@@ -62,11 +62,19 @@ function handleSend(overrideText?: string) {
     </div>
 
     <div ref="feedRef" class="chat-feed">
-      <div v-if="!messages.length" class="welcome-card">
+      <div v-if="!workspaceOpened" class="welcome-card">
+        <h3>欢迎使用 ClipForge Studio</h3>
+        <p>
+          请先在左侧选择或新建工作空间，并指定素材目录（media）与可选的项目背景文档。
+          配置完成后即可直接在此用自然语言指挥 AI 导演规划分镜、混搭 3D 特效并一键渲染成片。
+        </p>
+      </div>
+
+      <div v-else-if="!messages.length" class="welcome-card">
         <h3>AI 导演对话中枢</h3>
         <p>
-          在这里用自然语言直接指挥视频制作：指定主题时长、切换 6 大领域场景特效风格、微调单镜节奏与口播文案。
-          分镜生成后将在对话流内嵌可编辑审批卡片，确认后一键渲染成片。
+          工作空间已就绪！直接告诉我你想创作的视频方向（如“用二次元和科技遥测混搭做一个 20 秒产品宣发片”），
+          AI 导演将自动识别意图、规划分镜并在对话中弹出可编辑审批卡片。
         </p>
       </div>
 
