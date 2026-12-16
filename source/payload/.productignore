@@ -5,3 +5,7 @@
 .productignore
 # Local / runtime QA tree (regenerable; not product authority).
 video-workflow/.qa/**
+# Machine-local runtime configs (not bundled in release ZIP)
+video-workflow/runtime/motion-studio.yaml
+video-workflow/runtime/llm-config.yaml
+video-workflow/runtime/studio-settings.yaml

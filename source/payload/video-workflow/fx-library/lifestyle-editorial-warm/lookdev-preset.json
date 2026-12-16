@@ -1,0 +1,59 @@
+{
+  "id": "lifestyle-editorial-warm",
+  "display_name": "温暖生活 · 极简人文画册",
+  "palette": {
+    "bg": "#F4EFE6",
+    "accent": "#C26D3A",
+    "secondary": "#D99B52",
+    "text": "#1F2421",
+    "subtext": "#4B5563",
+    "backdrop": "rgba(244, 239, 230, 0.86)"
+  },
+  "physics": {
+    "damping": 22,
+    "stiffness": 65,
+    "mass": 1.2
+  },
+  "scene": {
+    "bg_geometry": "warm_organic_ribbons",
+    "particle_mode": "bokeh_float",
+    "particle_count": 480,
+    "bloom_intensity": 0.45,
+    "bloom_threshold": 0.9,
+    "chromatic_offset": 0.0002,
+    "noise_opacity": 0.055,
+    "vignette_darkness": 0.14
+  },
+  "when_to_use": [
+    "极简设计工具、效率笔记、消费生活方式、咖啡轻食、健康冥想与人文品牌故事",
+    "需要杂志画册级留白呼吸感与柔和自然光影的产品展示"
+  ],
+  "anti_patterns": [
+    "禁止刺眼冷光霓虹、高频闪烁或重低音炸场音效",
+    "禁止使用 whip_pan 剧烈甩镜破坏舒缓叙事节奏"
+  ],
+  "visual_grammar": {
+    "safe_zone": "文字采用杂志级大留白排版，严格位于 y: 14% ~ 72%",
+    "hero_placement": "产品界面悬浮于浅暖画布中央偏上，辅以细腻胶片颗粒与轻柔阴影",
+    "backdrop_rules": "暖白/燕麦色底板 + 缓慢旋转有机流体飘带 + 低密度暖金柔光散景"
+  },
+  "camera_and_pacing": {
+    "hook_duration_sec": 3.6,
+    "avg_shot_duration_sec": 3.4,
+    "camera_sequence": ["spring_dolly_in", "orbit_reveal", "spring_dolly_in"]
+  },
+  "shot_recipes": [
+    {
+      "name": "暖光画册静谧开篇",
+      "stage_container": "kinetic_headline",
+      "camera_rig": "spring_dolly_in",
+      "recipe": "低刚度舒缓弹簧 (stiffness=65)，深炭黑大字搭配陶土色强调词轻盈浮现。"
+    },
+    {
+      "name": "极简界面柔和陈列",
+      "stage_container": "spatial_screen",
+      "camera_rig": "orbit_reveal",
+      "recipe": "有机丝带环绕背景，界面以极小倾角优雅滑入，配合轻柔 chime_resolve 收尾。"
+    }
+  ]
+}

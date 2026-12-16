@@ -1,0 +1,45 @@
+version: 1
+schema: fx_style_library_registry_v1
+default_style: tech-cyber-telemetry
+styles:
+  - id: tech-cyber-telemetry
+    display_name: 硬核科技 · 空间遥测
+    domain_tags: [saas, ai, gis, aerospace, spatial, simulation, telemetry, data, cloud, cyber]
+    summary: 深空暗场 HDR 泛光、三维线框地形雷达、贝塞尔航迹飞线、流场粒子与极细光学 HUD 标尺。
+    skill_file: tech-cyber-telemetry/fx-skill.md
+    preset_file: tech-cyber-telemetry/lookdev-preset.json
+
+  - id: industrial-precision-cad
+    display_name: 精密工业 · 工程蓝图 CAD
+    domain_tags: [hardware, robotics, manufacturing, cad, engineering, automotive, drone, semiconductor]
+    summary: 工程蓝图深钴网格、精密 CAD 线框结构、高阻尼机械运动与金属冷光扫掠。
+    skill_file: industrial-precision-cad/fx-skill.md
+    preset_file: industrial-precision-cad/lookdev-preset.json
+
+  - id: lifestyle-editorial-warm
+    display_name: 温暖生活 · 极简人文画册
+    domain_tags: [lifestyle, design, wellness, coffee, home, fashion, minimal, editorial, consumer]
+    summary: 暖白/浅米胶片纸张质感、柔光景深散景、有机流体曲线与舒缓人文排版。
+    skill_file: lifestyle-editorial-warm/fx-skill.md
+    preset_file: lifestyle-editorial-warm/lookdev-preset.json
+
+  - id: kids-playful-papercraft
+    display_name: 儿童教育 · 趣味手作积木
+    domain_tags: [kids, education, learning, toy, playful, family, school, kindergarten, craft]
+    summary: 高饱和明快撞色、Q 弹果冻弹簧物理、几何积木悬浮粒子与轻快跳动大字。
+    skill_file: kids-playful-papercraft/fx-skill.md
+    preset_file: kids-playful-papercraft/lookdev-preset.json
+
+  - id: anime-cel-kinetic
+    display_name: 二次元 · 动漫高能视觉
+    domain_tags: [anime, acg, comic, vtuber, music, youth, energy, action, esports]
+    summary: 放射速度线、十字星芒高能辉光、强色差冲击波与高频爆点弹簧切镜。
+    skill_file: anime-cel-kinetic/fx-skill.md
+    preset_file: anime-cel-kinetic/lookdev-preset.json
+
+  - id: game-hud-voxel-arcade
+    display_name: 游戏风格 · 体素街机 HUD
+    domain_tags: [game, gaming, voxel, arcade, pixel, metaverse, 3d, esports, indie]
+    summary: 三维体素网格矩阵、能量槽与关卡 HUD、高对比霓虹脉冲与像素级脆响动效。
+    skill_file: game-hud-voxel-arcade/fx-skill.md
+    preset_file: game-hud-voxel-arcade/lookdev-preset.json

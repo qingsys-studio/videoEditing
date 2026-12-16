@@ -3,10 +3,13 @@
 *.mp4
 *.mov
 *.wav
+!source/payload/video-workflow/runtime/sfx/*.wav
 
 # Disposable test fixture outputs
 source/tests/fixtures/**/.qa/
+source/tests/.tmp-*/
 source/payload/video-workflow/.qa/
+.remotion/
 source/tests/fixtures/pacing-reframe/*.png
 source/tests/fixtures/pacing-reframe/*.mp4
 source/tests/fixtures/audio-loudness/
@@ -24,5 +27,19 @@ __pycache__/
 
 # Build artifacts
 dist/
+build-staging/
+*.iss.tmp
+desktop-ui/node_modules/
+desktop-ui/dist/
+desktop-shell/bin/
+desktop-shell/obj/
+desktop-installer/bin/
+desktop-installer/obj/
+desktop-installer/payload.zip
 temp/
 .tmp/
+
+# Machine-local engine configs (never commit secrets or local paths)
+source/payload/video-workflow/runtime/motion-studio.yaml
+source/payload/video-workflow/runtime/llm-config.yaml
+source/payload/video-workflow/runtime/studio-settings.yaml

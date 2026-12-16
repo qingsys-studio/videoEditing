@@ -1,0 +1,15 @@
+# Stage 4.5 外部程序化动画渲染器（MotionStudio）配置模板
+# 复制本文件为同目录下的 motion-studio.yaml，或通过环境变量 VEW_MOTION_STUDIO_CLI 覆盖。
+#
+# 外部渲染器标准 CLI 调用契约：
+#   <cli_command> --spec <shot_spec.json> --out <clip.mp4> --sfx-out <shot_sfx.json>
+#
+# 若未配置外部渲染器，Stage 4.5 将自动退回高对比确定性占位渲染模式（Fallback）。
+
+schema_version: 1
+
+# 外部渲染器启动命令（可为可执行文件路径，或空格分隔的命令如 "node C:/tools/motion-studio/cli.js"）
+cli_command: ""
+
+# 单镜头渲染超时（秒）
+timeout_seconds: 180

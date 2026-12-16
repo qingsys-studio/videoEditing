@@ -1,0 +1,22 @@
+# GENERATED SNAPSHOT — unit: logical_capability_id
+# Verify: source/tests/verify-capability-coverage.ps1 -StyleId product-launch-kinetic
+# Inventory only — NOT an aesthetic score.
+
+style_id: product-launch-kinetic
+generated_stage: phase2-step2.1
+unit: logical_capability_id
+
+required:
+  total: 8
+  verified: 8
+  unresolved: 0
+
+preferred:
+  total: 10
+  verified: 4
+  fallback_capable: 6
+  unresolved: 0
+
+optional:
+  total: 3
+  verified: 2

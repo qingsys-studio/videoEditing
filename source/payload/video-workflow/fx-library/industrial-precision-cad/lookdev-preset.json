@@ -1,0 +1,59 @@
+{
+  "id": "industrial-precision-cad",
+  "display_name": "精密工业 · 工程蓝图 CAD",
+  "palette": {
+    "bg": "#1B283A",
+    "accent": "#60A5FA",
+    "secondary": "#94A3B8",
+    "text": "#F1F5F9",
+    "subtext": "#CBD5E1",
+    "backdrop": "rgba(10, 18, 32, 0.78)"
+  },
+  "physics": {
+    "damping": 24,
+    "stiffness": 125,
+    "mass": 1.25
+  },
+  "scene": {
+    "bg_geometry": "cad_blueprint_grid",
+    "particle_mode": "grid_matrix",
+    "particle_count": 900,
+    "bloom_intensity": 0.95,
+    "bloom_threshold": 0.82,
+    "chromatic_offset": 0.0005,
+    "noise_opacity": 0.035,
+    "vignette_darkness": 0.2
+  },
+  "when_to_use": [
+    "机器人、无人机、智能硬件、精密仪器、工业制造与芯片半导体",
+    "需要强调毫米级工程精度、结构拆解与可靠性的 B2B 技术宣发"
+  ],
+  "anti_patterns": [
+    "禁止高饱和赛博霓虹粉紫或夸张 Q 弹果冻回弹",
+    "禁止过度色差与晃动干扰工程数据与界面文字可读性"
+  ],
+  "visual_grammar": {
+    "safe_zone": "主标题与技术指标锚定左中安全区 (y: 12% ~ 74%)，带深钴蓝半透明工程背板",
+    "hero_placement": "3D 屏幕与微距锁焦框配合正交刻度线，突出硬件节点与遥测参数",
+    "backdrop_rules": "深钴蓝正交 CAD 网格 + 双层同心校准光环 + 规则矩阵粒子"
+  },
+  "camera_and_pacing": {
+    "hook_duration_sec": 3.0,
+    "avg_shot_duration_sec": 2.9,
+    "camera_sequence": ["orbit_reveal", "macro_cursor_focus", "whip_pan", "spring_dolly_in"]
+  },
+  "shot_recipes": [
+    {
+      "name": "CAD 蓝图整机亮相",
+      "stage_container": "spatial_screen",
+      "camera_rig": "orbit_reveal",
+      "recipe": "高阻尼机械停靠 (damping=24)，正交网格与校准环缓慢逆向旋转衬托实景界面。"
+    },
+    {
+      "name": "核心节点微距锁定",
+      "stage_container": "macro_magnifier",
+      "camera_rig": "macro_cursor_focus",
+      "recipe": "摄影机大角度推入硬件/采集节点坐标，配合 ui_click 声效点亮遥测引线。"
+    }
+  ]
+}

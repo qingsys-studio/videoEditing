@@ -1,0 +1,59 @@
+{
+  "id": "kids-playful-papercraft",
+  "display_name": "儿童教育 · 趣味手作积木",
+  "palette": {
+    "bg": "#FFF6E5",
+    "accent": "#FF5E5B",
+    "secondary": "#00CECB",
+    "text": "#1E293B",
+    "subtext": "#475569",
+    "backdrop": "rgba(255, 246, 229, 0.86)"
+  },
+  "physics": {
+    "damping": 9,
+    "stiffness": 180,
+    "mass": 0.75
+  },
+  "scene": {
+    "bg_geometry": "playful_blocks",
+    "particle_mode": "confetti_blocks",
+    "particle_count": 700,
+    "bloom_intensity": 0.5,
+    "bloom_threshold": 0.88,
+    "chromatic_offset": 0.0003,
+    "noise_opacity": 0.025,
+    "vignette_darkness": 0.12
+  },
+  "when_to_use": [
+    "儿童启蒙教育、益智 App、亲子绘本、校园趣味科普与创意手作产品",
+    "面向家长与孩子，需要明快色彩与强亲和力的欢快宣发"
+  ],
+  "anti_patterns": [
+    "禁止压抑暗黑底色、尖锐工业警报红或冷冰冰的纯代码 HUD 术语",
+    "禁止单镜过长导致注意力流失（单镜建议 <= 3 秒）"
+  ],
+  "visual_grammar": {
+    "safe_zone": "明快大字与互动数字居于 y: 12% ~ 74%，保留清晰底部字幕区",
+    "hero_placement": "产品画面居中弹跳入场，四周漂浮高饱和立方体/八面体/球体积木",
+    "backdrop_rules": "奶油暖亮底色 + 珊瑚红与薄荷蓝双色几何积木阵 + 彩纸粒子"
+  },
+  "camera_and_pacing": {
+    "hook_duration_sec": 2.4,
+    "avg_shot_duration_sec": 2.3,
+    "camera_sequence": ["spring_dolly_in", "match_cut", "orbit_reveal"]
+  },
+  "shot_recipes": [
+    {
+      "name": "Q弹积木欢快破冰",
+      "stage_container": "particle_metaphor",
+      "camera_rig": "spring_dolly_in",
+      "recipe": "低阻尼高回弹物理 (damping=9, stiffness=180)，积木随正弦波轻快上下起伏。"
+    },
+    {
+      "name": "互动学习界面展示",
+      "stage_container": "multi_screen_cascade",
+      "camera_rig": "match_cut",
+      "recipe": "多张课程界面像绘本卡片一样依次弹跳切入，搭配清脆 ui_click 音效。"
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "id": "anime-cel-kinetic",
+  "display_name": "二次元 · 动漫高能视觉",
+  "palette": {
+    "bg": "#21193A",
+    "accent": "#F43F5E",
+    "secondary": "#22D3EE",
+    "text": "#FFFFFF",
+    "subtext": "#E2E8F0",
+    "backdrop": "rgba(20, 12, 42, 0.78)"
+  },
+  "physics": {
+    "damping": 12,
+    "stiffness": 210,
+    "mass": 0.7
+  },
+  "scene": {
+    "bg_geometry": "anime_speed_lines",
+    "particle_mode": "starburst_sparks",
+    "particle_count": 1600,
+    "bloom_intensity": 1.65,
+    "bloom_threshold": 0.7,
+    "chromatic_offset": 0.0026,
+    "noise_opacity": 0.04,
+    "vignette_darkness": 0.22
+  },
+  "when_to_use": [
+    "二次元/ACG、虚拟主播、潮玩音游、电竞赛事高燃片头与年轻向爆款新品",
+    "需要极强瞬态爆发力、高对比冲击与快剪踩点的短平快宣发"
+  ],
+  "anti_patterns": [
+    "禁止用于严肃政企汇报、医疗合规或慢节奏人文纪录片",
+    "禁止平缓匀速过渡，必须靠高刚度弹簧与强甩镜制造节奏反差"
+  ],
+  "visual_grammar": {
+    "safe_zone": "冲击力大字配深靛紫高对比背板置于 y: 12% ~ 74%，严禁遮挡底部字幕",
+    "hero_placement": "主视觉居中高速突进，背景以 36 条放射速度线高速脉冲",
+    "backdrop_rules": "深靛紫底色 + 电光洋红/青电光放射速度线 + 高强度 Bloom 与色差冲击"
+  },
+  "camera_and_pacing": {
+    "hook_duration_sec": 2.0,
+    "avg_shot_duration_sec": 2.0,
+    "camera_sequence": ["whip_pan", "match_cut", "spring_dolly_in", "whip_pan"]
+  },
+  "shot_recipes": [
+    {
+      "name": "速度线高燃闪切",
+      "stage_container": "particle_metaphor",
+      "camera_rig": "whip_pan",
+      "recipe": "极高刚度 (stiffness=210) + 0.0026 强色差 + 放射速度线脉冲，配合 bass_drop + whoosh。"
+    },
+    {
+      "name": "角色/界面高能聚焦",
+      "stage_container": "spatial_screen",
+      "camera_rig": "match_cut",
+      "recipe": "高速冲入界面核心亮点，辅以 1600 粒星芒火花叠加辉光。"
+    }
+  ]
+}

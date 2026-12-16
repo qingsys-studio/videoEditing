@@ -1,0 +1,44 @@
+schema_version: 1
+style_id: product-launch-kinetic
+
+identity:
+  name: 产品宣发 · 动力学视觉
+  core_feeling: A flagship keynote reveal film with architectural precision and tactile kinetic momentum
+  audience_relationship: visionary product director commanding attention through craft, not a slide presenter
+  primary_goal: turn abstract software or hardware capabilities into unmistakable, high-contrast visual metaphors
+
+# Allowed values: video-workflow/templates/style-profile-schema.yaml (sole schema authority)
+
+taste_profile:
+  naturalism: low
+  polish: very-high
+  visual_energy: high
+  camera_assertiveness: high
+  camera_stability: very-high
+  psychological_distance: medium-close
+  shot_variety: high
+  cut_density: high
+  breathing_room: medium-low
+  graphic_expressiveness: very-high
+  subtitle_expressiveness: medium-high
+  music_assertiveness: high
+  ambience_value: low
+  silence_value: medium-high
+  color_stylization: high
+  effects_visibility: medium-high
+  realism_priority: medium-low
+
+taste_axes:
+  designed_over_natural: strong
+  metaphor_over_literal: strong
+  kinetic_over_static: strong
+  rhythm_contrast: strong
+  tactile_over_flat: strong
+  bold_over_generic: strong
+
+format_adaptation:
+  note: Format (aspect, duration, platform) comes from Production Brief — adapts stage geometry cleanly
+  when_vertical_9_16: centered 3D stage stack; oversized kinetic headline; macro UI crop for mobile legibility
+  when_horizontal_16_9: wide architectural 3D diorama; asymmetric headline + floating device choreography
+  rhythm_contrast: high
+  typical_duration_hint: 30-60s high-density launch cut

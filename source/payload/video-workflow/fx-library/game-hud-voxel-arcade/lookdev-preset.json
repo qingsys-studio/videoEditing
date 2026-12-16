@@ -1,0 +1,59 @@
+{
+  "id": "game-hud-voxel-arcade",
+  "display_name": "游戏风格 · 体素街机 HUD",
+  "palette": {
+    "bg": "#1B2138",
+    "accent": "#A3E635",
+    "secondary": "#C084FC",
+    "text": "#F8FAFC",
+    "subtext": "#CBD5E1",
+    "backdrop": "rgba(14, 18, 34, 0.78)"
+  },
+  "physics": {
+    "damping": 13,
+    "stiffness": 165,
+    "mass": 0.85
+  },
+  "scene": {
+    "bg_geometry": "voxel_arcade_grid",
+    "particle_mode": "voxel_cubes",
+    "particle_count": 1100,
+    "bloom_intensity": 1.45,
+    "bloom_threshold": 0.74,
+    "chromatic_offset": 0.0018,
+    "noise_opacity": 0.04,
+    "vignette_darkness": 0.22
+  },
+  "when_to_use": [
+    "独立游戏、体素沙盒、元宇宙创作引擎、游戏外设与互动娱乐产品",
+    "需要关卡感 HUD、数值跃动与脆爽街机交互反馈的视觉表达"
+  ],
+  "anti_patterns": [
+    "禁止用于传统金融、政务或极简奢品风格",
+    "禁止画面静止无律动，体素柱阵需持续随节拍起伏"
+  ],
+  "visual_grammar": {
+    "safe_zone": "关卡任务标牌与大字严格在 y: 10% ~ 75%，底部保留字幕区",
+    "hero_placement": "3D 界面立于发光体素网格阵之上，配酸柠绿与电光紫双色脉冲",
+    "backdrop_rules": "三维体素脉冲柱阵 + 网格地板 + 1100 粒体素立方体流"
+  },
+  "camera_and_pacing": {
+    "hook_duration_sec": 2.4,
+    "avg_shot_duration_sec": 2.4,
+    "camera_sequence": ["orbit_reveal", "whip_pan", "macro_cursor_focus", "match_cut"]
+  },
+  "shot_recipes": [
+    {
+      "name": "体素舞台关卡开启",
+      "stage_container": "terrain_radar",
+      "camera_rig": "spring_dolly_in",
+      "recipe": "体素网格脉冲柱随节拍升降，大字伴随数值跳动弹出。"
+    },
+    {
+      "name": "实机界面多屏连击",
+      "stage_container": "multi_screen_cascade",
+      "camera_rig": "whip_pan",
+      "recipe": "酸柠绿高光依次锁定多张游戏实机截图，每镜衔接脆爽 ui_click。"
+    }
+  ]
+}

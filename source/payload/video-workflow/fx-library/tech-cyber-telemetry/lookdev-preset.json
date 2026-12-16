@@ -1,0 +1,66 @@
+{
+  "id": "tech-cyber-telemetry",
+  "display_name": "硬核科技 · 空间遥测",
+  "palette": {
+    "bg": "#1A263C",
+    "accent": "#38BDF8",
+    "secondary": "#818CF8",
+    "text": "#F8FAFC",
+    "subtext": "#CBD5E1",
+    "backdrop": "rgba(7, 12, 26, 0.76)"
+  },
+  "physics": {
+    "damping": 16,
+    "stiffness": 95,
+    "mass": 1.0
+  },
+  "scene": {
+    "bg_geometry": "terrain_radar",
+    "particle_mode": "flow_field",
+    "particle_count": 1400,
+    "bloom_intensity": 1.35,
+    "bloom_threshold": 0.76,
+    "chromatic_offset": 0.0012,
+    "noise_opacity": 0.045,
+    "vignette_darkness": 0.22
+  },
+  "when_to_use": [
+    "低空空域、GIS 三维地图、航空航天与交通调度仿真平台",
+    "AI 基础设施、实时数据监控、云原生与硬核开发者工具宣发"
+  ],
+  "anti_patterns": [
+    "禁用温馨亲子、美食家居、低龄教育等软性消费题材",
+    "禁止纯静态截图平铺或网页圆角卡片堆砌",
+    "禁止大字下沉侵入画面底部 y: 78%~94% 字幕保留区"
+  ],
+  "visual_grammar": {
+    "safe_zone": "视觉主体与大字严格收敛在 y: 10% ~ 76%，底部保留字幕区",
+    "hero_placement": "3D 全息屏微倾居中偏上 (y=+0.52)，左侧或顶部锚定极细光学 HUD 标尺",
+    "backdrop_rules": "三维高度噪点线框地形 + 雷达扫描波 + 1400 粒流场粒子与贝塞尔航迹飞线"
+  },
+  "camera_and_pacing": {
+    "hook_duration_sec": 3.2,
+    "avg_shot_duration_sec": 2.8,
+    "camera_sequence": ["spring_dolly_in", "orbit_reveal", "macro_cursor_focus", "match_cut"]
+  },
+  "shot_recipes": [
+    {
+      "name": "空域雷达痛点破冰",
+      "stage_container": "terrain_radar",
+      "camera_rig": "spring_dolly_in",
+      "recipe": "amber_tension 警戒琥珀色调 + 60 FPS 大数字跳动 + 低空俯冲穿越地形雷达波，0.12s 叠加 bass_drop。"
+    },
+    {
+      "name": "全息界面环绕推演",
+      "stage_container": "spatial_screen",
+      "camera_rig": "orbit_reveal",
+      "recipe": "emerald_telemetry 遥测绿光影 + 无边框 3D 屏幕承载真实 UI 截图 + 空间航迹飞线穿梭。"
+    },
+    {
+      "name": "多屏矩阵瀑布流收束",
+      "stage_container": "multi_screen_cascade",
+      "camera_rig": "orbit_reveal",
+      "recipe": "弧形空间依次聚焦 2~3 张核心系统界面，末镜接 solar_gold_climax 能量环定格 CTA。"
+    }
+  ]
+}

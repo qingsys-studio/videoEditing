@@ -251,6 +251,16 @@ vocabulary:
     l1_aliases: [effects.fusion]
     notes: CAPABILITY_VALIDATION_REQUIRED
 
+  graphics.motion.render_clip:
+    status: AVAILABLE_UNVERIFIED
+    l1_aliases: [motion_graphics.render]
+    notes: "Stage 4.5 procedural motion graphics clip renderer (MotionStudio / Remotion bridge); verified fallback via deterministic placeholder"
+
+  graphics.ui_showcase.animate:
+    status: AVAILABLE_UNVERIFIED
+    l1_aliases: [motion_graphics.ui_showcase]
+    notes: "3D stage / glass browser / macro cursor UI showcase animation; fallback to visual.reframe.static"
+
   qa.pacing.heuristic:
     status: VERIFIED
     l1_aliases: []
