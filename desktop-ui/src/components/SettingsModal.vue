@@ -24,6 +24,9 @@ const apiKeySet = ref(false);
 const baseUrl = ref("https://api.openai.com/v1");
 const model = ref("gpt-4o-mini");
 const visionModel = ref("");
+const enableThinking = ref(false);
+const reasoningEffort = ref<"auto" | "low" | "medium" | "high">("medium");
+const thinkingProtocol = ref<"auto" | "openai" | "deepseek_extra">("auto");
 const msCliDir = ref("");
 const msSource = ref("");
 const msReady = ref(false);
@@ -66,6 +69,9 @@ async function loadSettings() {
     baseUrl.value = data.llm.base_url || "https://api.openai.com/v1";
     model.value = data.llm.model || "gpt-4o-mini";
     visionModel.value = data.llm.vision_model || "";
+    enableThinking.value = Boolean(data.llm.enable_thinking);
+    reasoningEffort.value = (data.llm.reasoning_effort as any) || "medium";
+    thinkingProtocol.value = (data.llm.thinking_protocol as any) || "auto";
     msCliDir.value = data.motion_studio?.cli_dir || "";
     msSource.value = data.motion_studio?.source || "";
     msReady.value = Boolean(data.motion_studio?.ready);
@@ -94,6 +100,9 @@ async function handleTest() {
         api_key: apiKey.value.trim() || undefined,
         base_url: baseUrl.value.trim(),
         model: model.value.trim(),
+        enable_thinking: enableThinking.value,
+        reasoning_effort: reasoningEffort.value,
+        thinking_protocol: thinkingProtocol.value,
       },
     });
   } catch (err) {
@@ -112,6 +121,9 @@ async function handleSave() {
         base_url: baseUrl.value.trim(),
         model: model.value.trim(),
         vision_model: visionModel.value.trim(),
+        enable_thinking: enableThinking.value,
+        reasoning_effort: reasoningEffort.value,
+        thinking_protocol: thinkingProtocol.value,
       },
       motion_studio: {
         cli_dir: msCliDir.value.trim(),
@@ -173,6 +185,51 @@ async function handleSave() {
             <span>视觉识意模型 (vision_model，留空复用文本模型)</span>
             <input v-model="visionModel" type="text" placeholder="如 gpt-4o / qwen-vl-max" />
           </label>
+        </div>
+
+        <!-- 深度思考开关与推理等级分段选择器 -->
+        <div class="thinking-card">
+          <div class="thinking-head">
+            <label class="toggle-line">
+              <input v-model="enableThinking" type="checkbox" />
+              <strong>启用深度思考（Thinking / Reasoning）</strong>
+            </label>
+            <span class="thinking-hint">
+              {{ enableThinking ? "超时自动延至 180s · 不支持时自动降级" : "关闭以保持低延迟响应" }}
+            </span>
+          </div>
+
+          <div class="thinking-controls" :class="{ disabled: !enableThinking }">
+            <div class="seg-group">
+              <span class="seg-label">推理等级</span>
+              <div class="seg-buttons">
+                <button
+                  v-for="opt in [
+                    { id: 'low', label: '低 (low)' },
+                    { id: 'medium', label: '中 (medium)' },
+                    { id: 'high', label: '高 (high)' },
+                    { id: 'auto', label: '自动 (auto)' },
+                  ]"
+                  :key="opt.id"
+                  type="button"
+                  :disabled="!enableThinking"
+                  :class="{ active: reasoningEffort === opt.id }"
+                  @click="reasoningEffort = opt.id as any"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+            </div>
+
+            <label class="proto-select">
+              <span>推理协议</span>
+              <select v-model="thinkingProtocol" :disabled="!enableThinking">
+                <option value="auto">自动识别 (auto)</option>
+                <option value="openai">OpenAI 标准 (reasoning_effort)</option>
+                <option value="deepseek_extra">DeepSeek/Qwen 扩展 (thinking)</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         <div class="section-label">2. MotionStudio 3D 渲染器路径</div>
@@ -322,6 +379,105 @@ async function handleSave() {
   color: var(--accent);
   font-size: 12px;
   font-weight: 600;
+}
+
+.thinking-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.thinking-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.toggle-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.thinking-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.thinking-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: opacity 0.15s;
+}
+
+.thinking-controls.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.seg-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.seg-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 52px;
+}
+
+.seg-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  flex: 1;
+}
+
+.seg-buttons button {
+  padding: 5px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.seg-buttons button.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.proto-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.proto-select span {
+  min-width: 52px;
+}
+
+.proto-select select {
+  flex: 1;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font-size: 11px;
 }
 
 .field input,

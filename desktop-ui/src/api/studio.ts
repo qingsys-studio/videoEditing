@@ -11,6 +11,8 @@ export interface HealthInfo {
   motion_studio_ready: boolean;
   llm_configured: boolean;
   llm_model: string;
+  enable_thinking?: boolean;
+  reasoning_effort?: string;
   active_workspace: string;
   pipeline_running: boolean;
 }
@@ -110,6 +112,7 @@ export interface DirectorChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  reasoning_text?: string;
   action?: string;
   timestamp: string;
   blueprint_card?: EditBlueprint;
@@ -172,6 +175,9 @@ export interface StudioSettingsPayload {
     base_url: string;
     model: string;
     vision_model: string;
+    enable_thinking: boolean;
+    reasoning_effort: "auto" | "low" | "medium" | "high";
+    thinking_protocol: "auto" | "openai" | "deepseek_extra";
   };
   motion_studio: {
     ready: boolean;

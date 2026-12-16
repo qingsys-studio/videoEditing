@@ -88,6 +88,12 @@ function handleSend(overrideText?: string) {
           <span>{{ msg.role === "user" ? "制片人 (你)" : "AI 导演引擎" }}</span>
           <span class="msg-time">{{ msg.timestamp?.slice(11, 19) || "" }}</span>
         </div>
+
+        <details v-if="msg.reasoning_text" class="thinking-collapse">
+          <summary>查看思考过程（{{ msg.reasoning_text.length }} 字）</summary>
+          <pre class="thinking-body">{{ msg.reasoning_text }}</pre>
+        </details>
+
         <div class="msg-text">{{ msg.content }}</div>
 
         <BlueprintApprovalCard
@@ -239,6 +245,34 @@ function handleSend(overrideText?: string) {
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
+}
+
+.thinking-collapse {
+  margin-bottom: 8px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+}
+
+.thinking-collapse summary {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.thinking-body {
+  margin: 8px 0 2px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.2);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .composer {

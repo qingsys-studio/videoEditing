@@ -23,6 +23,22 @@ const toastText = ref("");
 
 let eventSource: EventSource | null = null;
 
+const effortZhMap: Record<string, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  auto: "自动",
+};
+
+function formatLlmBadge(h: HealthInfo | null): string {
+  if (!h?.llm_configured) return "LLM 未配置 · 点击设置";
+  if (h.enable_thinking) {
+    const lv = effortZhMap[String(h.reasoning_effort || "medium").toLowerCase()] || "中";
+    return `LLM 已就绪 (${h.llm_model} · 深度思考: ${lv})`;
+  }
+  return `LLM 已就绪 (${h.llm_model})`;
+}
+
 function showToast(msg: string) {
   toastText.value = msg;
   setTimeout(() => {
@@ -209,10 +225,10 @@ onUnmounted(() => {
           type="button"
           class="pill pill-btn"
           :class="{ ok: health?.llm_configured }"
-          title="点击配置大语言模型 API Key 与 TTS 默认音色"
+          title="点击配置大语言模型、深度思考与 TTS 默认音色"
           @click="showSettingsModal = true"
         >
-          {{ health?.llm_configured ? `LLM 已就绪 (${health.llm_model})` : "LLM 未配置 · 点击设置" }}
+          {{ formatLlmBadge(health) }}
         </button>
         <button type="button" class="pill pill-btn" @click="showSettingsModal = true">
           ⚙ 引擎与模型设置

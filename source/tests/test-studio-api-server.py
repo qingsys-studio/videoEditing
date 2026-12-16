@@ -20,6 +20,8 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
+import io
 import urllib.error
 import urllib.request
 import zlib
@@ -29,6 +31,7 @@ WORKFLOW_ROOT = REPO_ROOT / "source" / "payload" / "video-workflow"
 if str(WORKFLOW_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKFLOW_ROOT))
 
+from engine.llm_adapter import LLMConfig, OpenAICompatibleAdapter  # noqa: E402
 from engine.server import create_studio_server  # noqa: E402
 
 
@@ -282,6 +285,128 @@ class TestStudioApiServer(unittest.TestCase):
                 timeout=5,
             )
         self.assertEqual(ctx_err.exception.code, 403)
+
+    def test_real_openai_adapter_thinking_degrade_and_clean(self) -> None:
+        """实例化真实 OpenAICompatibleAdapter（仅 Mock urllib.request.urlopen），验证：
+        1. 关闭深度思考不传 reasoning_effort，超时 60s；
+        2. 开启深度思考传 reasoning_effort=high 且超时 180s，遇 400 自动剥离重试；
+        3. 统一提取 reasoning_content + <think> 并清洗主正文，保证 JSON 意图路由 100% 解析成功。
+        """
+        old_llm_mock = os.environ.pop("VEW_LLM_MOCK_FILE", None)
+        old_chat_mock = os.environ.pop("VEW_CHAT_MOCK_FILE", None)
+        old_key = os.environ.get("VEW_LLM_API_KEY")
+        try:
+            captured_calls: list[tuple[dict, int]] = []
+
+            class _FakeResp:
+                def __init__(self, payload: dict) -> None:
+                    self._raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+                def read(self) -> bytes:
+                    return self._raw
+
+                def __enter__(self) -> "_FakeResp":
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    return None
+
+            # 1) 关闭深度思考
+            def _fake_urlopen_off(req: urllib.request.Request, timeout: int = 0) -> _FakeResp:
+                body = json.loads(req.data.decode("utf-8"))
+                captured_calls.append((body, timeout))
+                return _FakeResp({"choices": [{"message": {"content": "OK_FAST"}}]})
+
+            cfg_off = LLMConfig(api_key="sk-real-test", model="gpt-4o-mini", enable_thinking=False)
+            adapter_off = OpenAICompatibleAdapter(config=cfg_off)
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen_off):
+                res_off = adapter_off.chat_completions([{"role": "user", "content": "ping"}])
+            self.assertEqual(res_off, "OK_FAST")
+            self.assertNotIn("reasoning_effort", captured_calls[-1][0])
+            self.assertNotIn("thinking", captured_calls[-1][0])
+            self.assertEqual(captured_calls[-1][1], 60)
+
+            # 2) 开启深度思考 + 模拟首次 HTTP 400 降级重试 + <think> 与 reasoning_content 清洗
+            captured_calls.clear()
+            call_idx = {"n": 0}
+
+            def _fake_urlopen_degrade(req: urllib.request.Request, timeout: int = 0) -> _FakeResp:
+                body = json.loads(req.data.decode("utf-8"))
+                captured_calls.append((body, timeout))
+                call_idx["n"] += 1
+                if call_idx["n"] == 1:
+                    raise urllib.error.HTTPError(
+                        url=req.full_url,
+                        code=400,
+                        msg="Bad Request",
+                        hdrs={},
+                        fp=io.BytesIO(b'{"error":"reasoning_effort not supported"}'),
+                    )
+                return _FakeResp(
+                    {
+                        "choices": [
+                            {
+                                "message": {
+                                    "reasoning_content": "先分析用户素材与风格诉求。",
+                                    "content": '<think>决定选用二次元风格并设20秒</think>{"reply": "已为你开启二次元高能创作", "action": "update_settings", "params": {"duration_sec": 20, "fx_styles": ["anime-cel-kinetic"]}}',
+                                }
+                            }
+                        ]
+                    }
+                )
+
+            cfg_on = LLMConfig(
+                api_key="sk-real-test",
+                model="gpt-4o",
+                enable_thinking=True,
+                reasoning_effort="high",
+                thinking_protocol="openai",
+            )
+            adapter_on = OpenAICompatibleAdapter(config=cfg_on)
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen_degrade):
+                clean_txt, reason_txt = adapter_on.chat_completions_with_reasoning(
+                    [{"role": "user", "content": "用二次元风格做一个20秒视频"}]
+                )
+            self.assertEqual(len(captured_calls), 2)
+            self.assertEqual(captured_calls[0][0].get("reasoning_effort"), "high")
+            self.assertEqual(captured_calls[0][1], 180)
+            self.assertNotIn("reasoning_effort", captured_calls[1][0])
+            self.assertNotIn("<think>", clean_txt)
+            self.assertIn("先分析用户素材与风格诉求", reason_txt)
+            self.assertIn("决定选用二次元风格", reason_txt)
+            parsed = json.loads(clean_txt)
+            self.assertEqual(parsed["action"], "update_settings")
+            self.assertTrue(bool(adapter_on.last_degraded_reason))
+
+            # 3) 通过真实 /api/chat 端到端走通真实适配器并返回 reasoning_text
+            self._post_json(
+                "/api/workspace/open",
+                {"workspace_root": str(self.ws_dir), "media_dir": str(self.media_dir)},
+            )
+            os.environ["VEW_LLM_API_KEY"] = "sk-real-test"
+            call_idx["n"] = 1  # 本次直接返回成功响应（含 <think>）
+            orig_urlopen = urllib.request.urlopen
+
+            def _selective_urlopen(req_or_url, *args, **kwargs):
+                url_str = req_or_url.full_url if isinstance(req_or_url, urllib.request.Request) else str(req_or_url)
+                if "/chat/completions" in url_str:
+                    return _fake_urlopen_degrade(req_or_url, timeout=kwargs.get("timeout", 60))
+                return orig_urlopen(req_or_url, *args, **kwargs)
+
+            with mock.patch("urllib.request.urlopen", side_effect=_selective_urlopen):
+                chat_res = self._post_json("/api/chat", {"message": "帮我把风格设为二次元20秒"})
+            self.assertEqual(chat_res["reply"]["action"], "settings_updated")
+            self.assertIn("先分析用户素材与风格诉求", chat_res["reply"].get("reasoning_text", ""))
+            self.assertEqual(chat_res["workspace"]["brief"]["editing"]["fx_styles"], ["anime-cel-kinetic"])
+        finally:
+            if old_llm_mock is not None:
+                os.environ["VEW_LLM_MOCK_FILE"] = old_llm_mock
+            if old_chat_mock is not None:
+                os.environ["VEW_CHAT_MOCK_FILE"] = old_chat_mock
+            if old_key is None:
+                os.environ.pop("VEW_LLM_API_KEY", None)
+            else:
+                os.environ["VEW_LLM_API_KEY"] = old_key
 
 
 if __name__ == "__main__":

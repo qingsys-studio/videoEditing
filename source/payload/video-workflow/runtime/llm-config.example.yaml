@@ -1,30 +1,13 @@
-# Video Editing Workflow — 定点 LLM 认知适配器配置模板
-# 复制本文件为同目录下的 llm-config.yaml（切勿将真实 API Key 提交到版本库）。
-#
-# 配置优先级（由高到低）：
-#   1. 环境变量：VEW_LLM_API_KEY / VEW_LLM_BASE_URL / VEW_LLM_MODEL
-#   2. 当前生产工作区配置：<workspace>/video-workflow/runtime/llm-config.yaml
-#   3. 引擎全局配置：<workflow_root>/runtime/llm-config.yaml
-#
-# 离线测试 / Mock 注入：
-#   设置环境变量 VEW_LLM_MOCK_FILE=<path/to/mock.json|yaml|txt> 即可完全离线运行。
-
-schema_version: 1
-
-# OpenAI 兼容接口地址（如 https://api.openai.com/v1 或本地兼容网关）
-base_url: "https://api.openai.com/v1"
-
-# 模型名称（如 gpt-4o-mini、gpt-4.1、deepseek-chat、qwen-max 等）
-model: "gpt-4o-mini"
-
-# API 密钥：请留空并通过环境变量 VEW_LLM_API_KEY 注入，或在本地未追踪的 llm-config.yaml 中填写
+# Video Editing Workflow LLM 运行时配置模板
+# 复制本文件为 runtime/llm-config.yaml（已加入 .gitignore，不会提交真实密钥）
 api_key: ""
-
-# 采样温度（分镜规划建议使用较低温度以保证结构稳定性）
+base_url: "https://api.openai.com/v1"
+model: "gpt-4o-mini"
+vision_model: ""
 temperature: 0.2
-
-# 单次 HTTP 请求超时（秒）
-timeout_seconds: 90
-
-# 校验失败时的最大自愈重试次数（不含首次调用）
+timeout_seconds: 60
 max_retries: 2
+# 深度思考与推理等级配置
+enable_thinking: false
+reasoning_effort: "medium"     # auto | low | medium | high
+thinking_protocol: "auto"      # auto | openai | deepseek_extra

@@ -41,7 +41,7 @@ import zipfile
 import yaml
 
 from engine.fx_library import get_fx_style, list_fx_styles, recommend_fx_style, resolve_fx_library_dir
-from engine.llm_adapter import OpenAICompatibleAdapter, load_llm_config
+from engine.llm_adapter import LLMConfig, OpenAICompatibleAdapter, load_llm_config
 from engine.motion_graphics_runner import load_motion_studio_config
 from engine.stage_handlers import (
     IMAGE_EXTS,
@@ -146,6 +146,8 @@ class StudioRuntimeContext:
             "motion_studio_ready": bool(getattr(ms_cfg, "cli_command", "")),
             "llm_configured": bool(llm_cfg.api_key),
             "llm_model": llm_cfg.model,
+            "enable_thinking": bool(llm_cfg.enable_thinking),
+            "reasoning_effort": llm_cfg.reasoning_effort,
             "active_workspace": str(ws) if ws else "",
             "pipeline_running": self.is_pipeline_running,
         }
@@ -698,6 +700,9 @@ class StudioRuntimeContext:
                 "base_url": llm_cfg.base_url,
                 "model": llm_cfg.model,
                 "vision_model": vision_model,
+                "enable_thinking": bool(llm_cfg.enable_thinking),
+                "reasoning_effort": llm_cfg.reasoning_effort,
+                "thinking_protocol": llm_cfg.thinking_protocol,
             },
             "motion_studio": {
                 "ready": bool(ms_cfg.cli_command),
@@ -743,6 +748,16 @@ class StudioRuntimeContext:
         if llm_in.get("vision_model") is not None:
             vm = str(llm_in["vision_model"]).strip()
             existing_llm["vision_model"] = vm or existing_llm.get("model", "")
+        if "enable_thinking" in llm_in:
+            existing_llm["enable_thinking"] = bool(llm_in["enable_thinking"])
+        if llm_in.get("reasoning_effort"):
+            eff = str(llm_in["reasoning_effort"]).strip().lower()
+            if eff in ("auto", "low", "medium", "high"):
+                existing_llm["reasoning_effort"] = eff
+        if llm_in.get("thinking_protocol"):
+            proto = str(llm_in["thinking_protocol"]).strip().lower()
+            if proto in ("auto", "openai", "deepseek_extra"):
+                existing_llm["thinking_protocol"] = proto
 
         llm_path.write_text(yaml.safe_dump(existing_llm, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
@@ -904,42 +919,38 @@ class StudioRuntimeContext:
             api_key = cfg.api_key
         base_url = str(llm_in.get("base_url") or cfg.base_url).strip().rstrip("/")
         model = str(llm_in.get("model") or cfg.model).strip()
+        enable_thinking = bool(llm_in["enable_thinking"]) if "enable_thinking" in llm_in else cfg.enable_thinking
+        reasoning_effort = str(llm_in.get("reasoning_effort") or cfg.reasoning_effort).strip().lower()
+        thinking_protocol = str(llm_in.get("thinking_protocol") or cfg.thinking_protocol).strip().lower()
         if not api_key:
             return {"ok": False, "message": "未提供 API Key，请先填写后再测试连通性。"}
 
-        endpoint = f"{base_url}/chat/completions"
-        req_body = json.dumps(
-            {
-                "model": model,
-                "messages": [{"role": "user", "content": "ping"}],
-                "max_tokens": 5,
-                "temperature": 0,
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            endpoint,
-            data=req_body,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {api_key}",
-            },
-            method="POST",
+        test_cfg = LLMConfig(
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            timeout_seconds=30,
+            enable_thinking=enable_thinking,
+            reasoning_effort=reasoning_effort,
+            thinking_protocol=thinking_protocol,
         )
+        adapter = OpenAICompatibleAdapter(config=test_cfg, mock_response_provider=None)
         t0 = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-                dt_ms = int((time.monotonic() - t0) * 1000)
-                parsed = json.loads(raw)
-                ok = bool(parsed.get("choices"))
-                return {
-                    "ok": ok,
-                    "latency_ms": dt_ms,
-                    "message": f"连通成功 ({model}, {dt_ms}ms)" if ok else "接口返回缺少 choices 字段",
-                }
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")[:260]
-            return {"ok": False, "message": f"HTTP {exc.code}: {err_body}"}
+            _clean, _reasoning = adapter.chat_completions_with_reasoning(
+                messages=[{"role": "user", "content": "请回复 OK"}],
+                temperature=0.0,
+                max_tokens=16 if not enable_thinking else 64,
+            )
+            dt_ms = int((time.monotonic() - t0) * 1000)
+            extra = f" · 深度思考已开启({reasoning_effort})" if enable_thinking else ""
+            if adapter.last_degraded_reason:
+                extra += " · 端点不支持推理参数已自动降级"
+            return {
+                "ok": True,
+                "latency_ms": dt_ms,
+                "message": f"连通成功 ({model}{extra}, {dt_ms}ms)",
+            }
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "message": f"连接失败: {exc}"}
 
@@ -1262,12 +1273,12 @@ class StudioRuntimeContext:
             self._set_pipeline_running(False)
             self._pipeline_lock.release()
 
-    def _call_llm_director_router(self, ws: Path, history: List[Dict[str, Any]], user_text: str) -> Dict[str, Any]:
-        """调用真实 LLM（或 VEW_CHAT_MOCK_FILE 测试桩）输出结构化意图决策 JSON。"""
+    def _call_llm_director_router(self, ws: Path, history: List[Dict[str, Any]], user_text: str) -> Tuple[Dict[str, Any], str]:
+        """调用真实 LLM（或 VEW_CHAT_MOCK_FILE 测试桩）输出 (结构化意图决策 JSON, 思考链文本)。"""
         chat_mock_file = str(os.environ.get("VEW_CHAT_MOCK_FILE") or "").strip()
         if chat_mock_file and Path(chat_mock_file).is_file():
             raw = Path(chat_mock_file).read_text(encoding="utf-8")
-            return self._parse_intent_json(raw)
+            return self._parse_intent_json(raw), ""
 
         llm_cfg = load_llm_config(workspace_root=ws, workflow_root=self.workflow_root)
         adapter = OpenAICompatibleAdapter(config=llm_cfg)
@@ -1317,8 +1328,8 @@ class StudioRuntimeContext:
         if not messages or messages[-1].get("content") != user_text:
             messages.append({"role": "user", "content": user_text})
 
-        raw_reply = adapter.chat_completions(messages=messages, temperature=0.2)
-        return self._parse_intent_json(raw_reply)
+        raw_reply, reasoning_text = adapter.chat_completions_with_reasoning(messages=messages, temperature=0.2)
+        return self._parse_intent_json(raw_reply), reasoning_text
 
     def handle_director_chat(self, message: str, dry_run: bool = False) -> Dict[str, Any]:
         """AI 导演对话中枢：已配置 LLM 时走真实 LLM 结构化意图路由；未配置时清晰引导设置模型。"""
@@ -1343,14 +1354,16 @@ class StudioRuntimeContext:
         has_llm_router = bool(llm_cfg.api_key or os.environ.get("VEW_CHAT_MOCK_FILE"))
 
         reply_text = ""
+        reasoning_text = ""
         action_taken = "reply"
         attached_blueprint: Optional[Dict[str, Any]] = None
 
         if has_llm_router:
             try:
-                decision = self._call_llm_director_router(ws, history, text)
+                decision, reasoning_text = self._call_llm_director_router(ws, history, text)
             except Exception as exc:  # noqa: BLE001
                 decision = {"reply": f"AI 导演模型调用失败：{exc}", "action": "none", "params": {}}
+                reasoning_text = ""
 
             llm_reply = str(decision.get("reply") or "").strip()
             intent_action = str(decision.get("action") or "none").strip().lower()
@@ -1462,6 +1475,8 @@ class StudioRuntimeContext:
             "action": action_taken,
             "timestamp": utc_now_iso(),
         }
+        if reasoning_text:
+            assistant_msg["reasoning_text"] = reasoning_text
         if attached_blueprint is not None:
             assistant_msg["blueprint_card"] = attached_blueprint
 
