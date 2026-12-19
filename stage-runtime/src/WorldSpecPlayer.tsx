@@ -1,11 +1,13 @@
 import React from "react";
 import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "../bridge/remotion-shim";
 import type { LookdevPipelineKind } from "./core/graphics/LookDevHost";
+import { CutTransitionLayer } from "./core/CutTransitionLayer";
 import { resolveStageComponent, resolveSubtitleSkinSpec } from "./core/RuntimeResolver";
 import { SubtitleOverlay2D } from "./legacy/subtitles/SubtitleOverlay2D";
 import type { ShotSpecInput } from "./legacy/types";
 import { ComposableWorld3D, WorldEntitySpec } from "./world/ComposableWorld3D";
 import { DiagramEdgeSpec, DiagramNodeSpec, InfiniteDiagramCanvas2D } from "./world/InfiniteDiagramCanvas2D";
+import { SharpUiFocusStage2D } from "./world/SharpUiFocusStage2D";
 
 export interface WorldSpecOverlay {
   track_type: string;
@@ -99,6 +101,25 @@ export const WorldSpecPlayer: React.FC<{
         cutEndSec={cutEnd}
       />
     );
+  } else if (primaryEntity?.actor_type === "ui_sequence" && !entityProps.legacy_stage_container) {
+    const assetRefs = Array.isArray(entityProps.asset_refs) ? (entityProps.asset_refs as string[]) : [];
+    const firstAsset = assetRefs.length > 0 ? worldSpec.assets?.[assetRefs[0]] : undefined;
+    const mediaUrl = resolveAssetUrl(assetBaseUrl, firstAsset?.relative_path || (entityProps.image_url as string | undefined));
+    const bbox = Array.isArray(entityProps.focus_bbox) && entityProps.focus_bbox.length === 4
+      ? (entityProps.focus_bbox as [number, number, number, number])
+      : null;
+    stageNode = (
+      <SharpUiFocusStage2D
+        title={String(activeHeadline?.props?.text || entityProps.title || "高清产品交互演示")}
+        badge={String(entityProps.badge || "SHARP 2D · PIXEL-PERFECT")}
+        imageUrl={mediaUrl}
+        focusBbox={bbox}
+        background={worldSpec.canvas?.background || "#0b101b"}
+        accentColor={String(entityProps.accent_color || "#38bdf8")}
+        cutStartSec={cutStart}
+        cutEndSec={cutEnd}
+      />
+    );
   } else if (
     !entityProps.legacy_stage_container &&
     (pipeline === "pixel_3d" || pipeline === "toon_anime" || pipeline === "blueprint_wireframe" || pipeline === "industrial_pbr")
@@ -165,7 +186,13 @@ export const WorldSpecPlayer: React.FC<{
 
   return (
     <AbsoluteFill style={{ background: worldSpec.canvas?.background || "#090e18" }}>
-      {stageNode}
+      <CutTransitionLayer
+        transitionIn={activeCut?.transition_in}
+        localTimeSec={Math.max(0, timeSec - cutStart)}
+        accentColor={subSkin.accent_color}
+      >
+        {stageNode}
+      </CutTransitionLayer>
       <SubtitleOverlay2D spec={subtitleHostSpec} />
     </AbsoluteFill>
   );
