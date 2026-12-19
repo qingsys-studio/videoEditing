@@ -34,6 +34,24 @@ let nextDelayHandle = 1;
 const pendingDelayHandles = new Set<number>();
 const delayWaiters: Array<() => void> = [];
 const r3fFlushers = new Set<() => void>();
+const frameTickCallbacks = new Set<(timeSec: number) => void>();
+
+export function registerFrameTick(cb: (timeSec: number) => void): () => void {
+  frameTickCallbacks.add(cb);
+  return () => {
+    frameTickCallbacks.delete(cb);
+  };
+}
+
+export function runFrameTicks(timeSec: number): void {
+  frameTickCallbacks.forEach((cb) => {
+    try {
+      cb(timeSec);
+    } catch {
+      // ignore disposed tick handler
+    }
+  });
+}
 
 export function delayRender(_label?: string): number {
   const id = nextDelayHandle++;

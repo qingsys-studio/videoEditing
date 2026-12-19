@@ -1,4 +1,4 @@
-import { flushAllR3FScenes, waitForPendingRenders } from "./remotion-shim";
+import { flushAllR3FScenes, runFrameTicks, waitForPendingRenders } from "./remotion-shim";
 
 export interface StageLoadSpec {
   sceneKind?: "spike_hybrid" | "spike_3d" | "spike_dom" | "world_spec" | "legacy_shot";
@@ -43,13 +43,19 @@ export function installClipForgeBridge(hooks: RuntimeControllerHooks): void {
       }
       await waitForPendingRenders(8000);
       await nextAnimationFrame();
+      runFrameTicks(0);
       flushAllR3FScenes();
       await nextAnimationFrame();
       return { ok: true, ...dims };
     },
     async renderAt(timeSec: number) {
+      // WP2 严格同步 3 步协议：
+      // 1) 同步提交 DOM/字幕层 React 状态并等待异步门控归零；
+      // 2) 命令式同步更新全部 3D 实体与相机矩阵（零 useEffect 滞后）；
+      // 3) 显式触发 scene.updateMatrixWorld + gl.render + 等待 GPU 冲刷。
       const res = hooks.applyTime(timeSec);
       await waitForPendingRenders(8000);
+      runFrameTicks(timeSec);
       flushAllR3FScenes();
       await nextAnimationFrame();
       return { ok: true, ...res };

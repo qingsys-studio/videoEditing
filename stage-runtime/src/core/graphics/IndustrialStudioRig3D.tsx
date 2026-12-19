@@ -121,8 +121,8 @@ export const IndustrialStudioRig3D: React.FC<IndustrialStudioRigProps> = ({
         {/* 场景主体（使用 2048x2048 确定性主光软阴影，移除每帧重绘导致 Remotion 闪烁的 ContactShadows） */}
         {children}
 
-        {/* 4. 安全防过曝电影级后处理 */}
-        <EffectComposer multisampling={0}>
+        {/* 4. 真 MSAA 抗锯齿 + 安全防过曝电影级后处理 */}
+        <EffectComposer multisampling={4}>
           <Bloom mipmapBlur luminanceThreshold={safeThreshold} intensity={safeBloom} />
           <Vignette eskil={false} offset={0.24} darkness={0.48} />
         </EffectComposer>
