@@ -8,4 +8,5 @@ export { CurlParticleField, type CurlParticleFieldProps, type CurlFieldMode } fr
 export { CinemaCameraRig, type CinemaCameraRigProps, type CinemaCameraPreset } from "./CinemaCameraRig";
 export { GLTFModelActor, type GLTFModelActorProps } from "./GLTFModelActor";
 export { LookDevHost, type LookDevHostProps, type LookdevPipelineKind } from "./LookDevHost";
+export { GltfHeroActor, RoundedBevelBox, TechPedestalActor } from "./CompositeActors3D";
 export { IndustrialStudioRig3D, type IndustrialStudioRigProps } from "./IndustrialStudioRig3D";

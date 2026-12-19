@@ -5,6 +5,7 @@ import { AbsoluteFill, interpolate, registerFrameTick, useVideoConfig } from "..
 import { LookDevHost, LookdevPipelineKind } from "../core/graphics/LookDevHost";
 import { PbrMaterial, PbrMaterialPreset } from "../core/graphics/PbrMaterials";
 import { CurlParticleField } from "../core/graphics/CurlParticleField";
+import { GltfHeroActor, RoundedBevelBox, TechPedestalActor } from "../core/graphics/CompositeActors3D";
 
 export interface WorldEntitySpec {
   id: string;
@@ -25,45 +26,39 @@ export interface ComposableWorld3DProps {
   cutEndSec: number;
 }
 
-/**
- * WP2 命令式同步场景控制器：
- * 严禁在每帧 useEffect 中修改相机或物体位置；全部在 registerFrameTick(timeSec) 回调内
- * 同步写入 Three.js 对象矩阵并显式 updateMatrixWorld(true)，根治 1 帧滞后与跳帧。
- */
 const ImperativeWorldController: React.FC<{
   entities: WorldEntitySpec[];
   trajectory: string;
   cutStartSec: number;
   cutEndSec: number;
-  meshRefs: React.MutableRefObject<Array<THREE.Mesh | null>>;
-}> = ({ entities, trajectory, cutStartSec, cutEndSec, meshRefs }) => {
+  groupRefs: React.MutableRefObject<Array<THREE.Group | null>>;
+}> = ({ entities, trajectory, cutStartSec, cutEndSec, groupRefs }) => {
   const { camera, scene } = useThree();
 
   useEffect(() => {
     const updateAt = (timeSec: number) => {
       const span = Math.max(0.1, cutEndSec - cutStartSec);
       const progress = Math.min(1, Math.max(0, (timeSec - cutStartSec) / span));
-
-      // 平滑 S 曲线阻尼运镜（全程真 30/60fps 丝滑无抽帧）
       const eased = progress < 0.5 ? 2 * progress * progress : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+
       if (trajectory === "dolly_in") {
-        const z = interpolate(eased, [0, 1], [11.2, 6.0], { extrapolateRight: "clamp" });
-        camera.position.set(1.6, 3.5, z);
+        const z = interpolate(eased, [0, 1], [8.8, 5.2], { extrapolateRight: "clamp" });
+        camera.position.set(1.2, 2.8, z);
       } else if (trajectory === "pan_canvas") {
-        const x = interpolate(eased, [0, 1], [-4.2, 4.2], { extrapolateRight: "clamp" });
-        camera.position.set(x, 3.9, 8.6);
+        const x = interpolate(eased, [0, 1], [-3.8, 3.8], { extrapolateRight: "clamp" });
+        camera.position.set(x, 3.2, 7.6);
       } else {
-        const angle = interpolate(progress, [0, 1], [-0.55, 0.65], { extrapolateRight: "clamp" });
-        const radius = 8.2;
-        camera.position.set(Math.sin(angle) * radius, 3.8, Math.cos(angle) * radius);
+        const angle = interpolate(progress, [0, 1], [-0.48, 0.58], { extrapolateRight: "clamp" });
+        const radius = 6.8;
+        camera.position.set(Math.sin(angle) * radius, 2.9, Math.cos(angle) * radius);
       }
-      camera.lookAt(0, 1.15, 0);
+      camera.lookAt(0, 1.35, 0);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld(true);
 
       for (let idx = 0; idx < entities.length; idx++) {
-        const mesh = meshRefs.current[idx];
-        if (!mesh) continue;
+        const grp = groupRefs.current[idx];
+        if (!grp) continue;
         const ent = entities[idx];
         const p = ent.transform?.pos ?? [idx * 1.6 - (entities.length - 1) * 0.8, 0.85, 0];
         const r = ent.transform?.rot ?? [0, 0, 0];
@@ -72,22 +67,25 @@ const ImperativeWorldController: React.FC<{
         let dy = 0;
         let dry = 0;
         if (anim === "bob") {
-          dy = Math.sin(timeSec * 2.4 + idx * 0.9) * 0.22;
+          dy = Math.sin(timeSec * 2.4 + idx * 0.9) * 0.16;
         } else if (anim === "launch") {
-          dy = Math.max(0, timeSec - cutStartSec) * 1.25;
+          dy = Math.max(0, timeSec - cutStartSec) * 1.15;
         } else if (anim === "spin") {
-          dry = timeSec * 1.15;
+          dry = timeSec * 0.95;
+        } else if (anim === "hero_float") {
+          dy = Math.sin(timeSec * 2.0) * 0.12;
+          dry = timeSec * 0.55;
         }
 
-        mesh.position.set(p[0], p[1] + dy, p[2]);
-        mesh.rotation.set(r[0], r[1] + dry, r[2]);
+        grp.position.set(p[0], p[1] + dy, p[2]);
+        grp.rotation.set(r[0], r[1] + dry, r[2]);
       }
       scene.updateMatrixWorld(true);
     };
 
     updateAt(cutStartSec);
     return registerFrameTick(updateAt);
-  }, [camera, scene, entities, trajectory, cutStartSec, cutEndSec, meshRefs]);
+  }, [camera, scene, entities, trajectory, cutStartSec, cutEndSec, groupRefs]);
 
   return null;
 };
@@ -125,14 +123,6 @@ const EntityMaterial: React.FC<{ pipeline: LookdevPipelineKind; color: string; p
   return <PbrMaterial preset={resolved} color={color} />;
 };
 
-const EntityGeometry: React.FC<{ shape: string }> = ({ shape }) => {
-  if (shape === "sphere") return <sphereGeometry args={[0.7, 40, 40]} />;
-  if (shape === "cylinder") return <cylinderGeometry args={[0.55, 0.55, 1.4, 36]} />;
-  if (shape === "cone") return <coneGeometry args={[0.65, 1.5, 32]} />;
-  if (shape === "torus") return <torusGeometry args={[0.7, 0.22, 28, 56]} />;
-  return <boxGeometry args={[1.1, 1.1, 1.1]} />;
-};
-
 export const ComposableWorld3D: React.FC<ComposableWorld3DProps> = ({
   pipeline,
   background,
@@ -143,7 +133,7 @@ export const ComposableWorld3D: React.FC<ComposableWorld3DProps> = ({
 }) => {
   const { width, height } = useVideoConfig();
   const resolvedPipeline: LookdevPipelineKind = pipeline === "pixel_3d" ? "industrial_pbr" : pipeline;
-  const meshRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const groupRefs = useRef<Array<THREE.Group | null>>([]);
 
   return (
     <AbsoluteFill style={{ background: background || "#090e18", overflow: "hidden" }}>
@@ -159,7 +149,7 @@ export const ComposableWorld3D: React.FC<ComposableWorld3DProps> = ({
           trajectory={trajectory}
           cutStartSec={cutStartSec}
           cutEndSec={cutEndSec}
-          meshRefs={meshRefs}
+          groupRefs={groupRefs}
         />
 
         <CurlParticleField
@@ -178,24 +168,48 @@ export const ComposableWorld3D: React.FC<ComposableWorld3DProps> = ({
           const s = ent.transform?.scale ?? [1, 1, 1];
           const props = ent.props ?? {};
           const color = String(props.color || ["#38bdf8", "#f59e0b", "#34d399", "#fb7185", "#818cf8"][idx % 5]);
-          const shape = String(props.shape || "box");
+          const shape = String(props.shape || "rounded_box");
           const matPreset = props.material_preset ? String(props.material_preset) : undefined;
+          const gltfUrl = props.gltf_url ? String(props.gltf_url) : "";
 
           return (
-            <mesh
+            <group
               key={ent.id}
               ref={(el) => {
-                meshRefs.current[idx] = el;
+                groupRefs.current[idx] = el;
               }}
               position={[p[0], p[1], p[2]]}
               rotation={[r[0], r[1], r[2]]}
               scale={[s[0], s[1], s[2]]}
-              castShadow
-              receiveShadow
             >
-              <EntityGeometry shape={shape} />
-              <EntityMaterial pipeline={resolvedPipeline} color={color} preset={matPreset} idx={idx} />
-            </mesh>
+              {gltfUrl ? (
+                <GltfHeroActor
+                  src={gltfUrl}
+                  targetSize={Number(props.target_size) || 2.5}
+                  materialOverride={matPreset as PbrMaterialPreset | undefined}
+                  overrideColor={props.override_color ? String(props.override_color) : undefined}
+                />
+              ) : shape === "pedestal" ? (
+                <TechPedestalActor accentColor={color} />
+              ) : shape === "rounded_box" || shape === "box" ? (
+                <RoundedBevelBox>
+                  <EntityMaterial pipeline={resolvedPipeline} color={color} preset={matPreset} idx={idx} />
+                </RoundedBevelBox>
+              ) : (
+                <mesh castShadow receiveShadow>
+                  {shape === "sphere" ? (
+                    <sphereGeometry args={[0.7, 40, 40]} />
+                  ) : shape === "cylinder" ? (
+                    <cylinderGeometry args={[0.55, 0.55, 1.4, 36]} />
+                  ) : shape === "cone" ? (
+                    <coneGeometry args={[0.65, 1.5, 32]} />
+                  ) : (
+                    <torusGeometry args={[0.7, 0.22, 28, 56]} />
+                  )}
+                  <EntityMaterial pipeline={resolvedPipeline} color={color} preset={matPreset} idx={idx} />
+                </mesh>
+              )}
+            </group>
           );
         })}
       </LookDevHost>
