@@ -39,6 +39,8 @@ export interface PipelineStageSummary {
 }
 
 export interface PipelineStateSummary {
+  run_id?: string;
+  state_rev?: number;
   production_id: string;
   style_id: string;
   workspace_root: string;
@@ -54,7 +56,9 @@ export interface PipelineStateSummary {
   last_error?: {
     stage?: string;
     error_type?: string;
+    summary?: string;
     message?: string;
+    traceback?: string;
   } | null;
 }
 
@@ -63,6 +67,7 @@ export interface BlueprintBeat {
   role?: string;
   duration_sec?: number;
   visual_metaphor?: string;
+  color_theme?: string;
   lookdev_preset?: string;
   narration_text?: string;
 }
@@ -108,6 +113,38 @@ export interface FinalArtifactInfo {
   duration_sec?: string | number | null;
 }
 
+export interface ActionProposalItem {
+  proposal_id: string;
+  tool_name: string;
+  title: string;
+  summary: string;
+  params: Record<string, unknown>;
+  status: "PENDING" | "CONFIRMED" | "REJECTED" | "EXPIRED" | "FAILED";
+  bound_run_id?: string;
+  bound_state_rev?: number;
+  created_at?: string;
+  updated_at?: string;
+  result_message?: string;
+}
+
+export interface DecisionMenuOption {
+  id: string;
+  label: string;
+  description?: string;
+  badge?: string;
+  recommended?: boolean;
+}
+
+export interface DecisionMenuItem {
+  decision_id: string;
+  title: string;
+  gap_notice?: string;
+  multi_select?: boolean;
+  allow_custom?: boolean;
+  options: DecisionMenuOption[];
+  status?: "PENDING" | "ANSWERED";
+}
+
 export interface DirectorChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -116,11 +153,19 @@ export interface DirectorChatMessage {
   action?: string;
   timestamp: string;
   blueprint_card?: EditBlueprint;
+  proposal_ids?: string[];
+  proposals?: ActionProposalItem[];
+  decision_menus?: DecisionMenuItem[];
+  mentions?: string[];
+  streaming?: boolean;
+  tool_status?: string;
 }
 
 export interface WorkspaceSnapshot {
   opened: boolean;
   workspace_root: string;
+  run_id?: string;
+  state_rev?: number;
   brief: Record<string, any> | null;
   media_assets: MediaAssetItem[];
   pipeline_state: PipelineStateSummary | null;
@@ -128,6 +173,8 @@ export interface WorkspaceSnapshot {
   final_artifact: FinalArtifactInfo | null;
   chat_history: DirectorChatMessage[];
   pipeline_running: boolean;
+  live_progress?: { message?: string; sub_current?: number; sub_total?: number };
+  recent_logs?: Array<{ timestamp: string; level: string; message: string }>;
   recent_workspaces?: string[];
 }
 
@@ -175,15 +222,25 @@ export interface StudioSettingsPayload {
     base_url: string;
     model: string;
     vision_model: string;
+    vision_base_url?: string;
+    vision_api_key_set?: boolean;
+    vision_api_key_masked?: string;
     enable_thinking: boolean;
     reasoning_effort: "auto" | "low" | "medium" | "high";
     thinking_protocol: "auto" | "openai" | "deepseek_extra";
+  };
+  builtin_engine?: {
+    ffmpeg_ready: boolean;
+    ffprobe_ready: boolean;
+    bundled: boolean;
   };
   motion_studio: {
     ready: boolean;
     cli_dir: string;
     cli_command: string;
-    source: string;
+    config_path?: string;
+    autodetected?: boolean;
+    experimental_custom_tsx?: boolean;
   };
   tts: {
     voice: string;
@@ -286,6 +343,50 @@ export const studioApi = {
       method: "POST",
       body: JSON.stringify({ filename, note }),
     }),
+  reauditMedia: (ignoreCache = true) =>
+    requestJson<{ ok: boolean; summary: string; workspace: WorkspaceSnapshot }>("/api/media/reaudit", {
+      method: "POST",
+      body: JSON.stringify({ ignore_cache: ignoreCache }),
+    }),
+  clearChat: () =>
+    requestJson<{ cleared: boolean; workspace: WorkspaceSnapshot }>("/api/chat/clear", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  abortChat: (streamId: string) =>
+    requestJson<{ aborted: boolean; stream_id: string }>("/api/chat/abort", {
+      method: "POST",
+      body: JSON.stringify({ stream_id: streamId }),
+    }),
+  truncateChat: (messageId: string) =>
+    requestJson<{ truncated: boolean; removed_count: number; expired_proposals: number; workspace: WorkspaceSnapshot }>(
+      "/api/chat/truncate",
+      {
+        method: "POST",
+        body: JSON.stringify({ message_id: messageId }),
+      }
+    ),
+  confirmProposal: (proposalId: string) =>
+    requestJson<{ ok: boolean; expired?: boolean; error?: string; proposal: ActionProposalItem; workspace: WorkspaceSnapshot }>(
+      `/api/chat/proposals/${encodeURIComponent(proposalId)}/confirm`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      }
+    ),
+  rejectProposal: (proposalId: string) =>
+    requestJson<{ proposal: ActionProposalItem; workspace: WorkspaceSnapshot }>(
+      `/api/chat/proposals/${encodeURIComponent(proposalId)}/reject`,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      }
+    ),
+  cancelPipeline: () =>
+    requestJson<{ cancelled: boolean; status: string }>("/api/pipeline/cancel", {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
   openWorkspace: (payload: Record<string, unknown>) =>
     requestJson<WorkspaceSnapshot>("/api/workspace/open", {
       method: "POST",
@@ -357,9 +458,10 @@ export const studioApi = {
     }),
   subscribeEvents: (handlers: {
     onPipelineState?: (state: PipelineStateSummary) => void;
+    onStageProgress?: (progress: { message?: string; sub_current?: number; sub_total?: number }) => void;
     onWorkspaceUpdated?: () => void;
     onSkillsUpdated?: () => void;
-    onLog?: (log: { level: string; message: string }) => void;
+    onLog?: (log: { timestamp?: string; level: string; message: string }) => void;
   }): EventSource => {
     const es = new EventSource(resolveApiUrl("/api/pipeline/events"));
     es.addEventListener("pipeline_state", (ev) => {
@@ -367,6 +469,13 @@ export const studioApi = {
         handlers.onPipelineState?.(JSON.parse((ev as MessageEvent).data));
       } catch {
         // ignore parse error
+      }
+    });
+    es.addEventListener("stage_progress", (ev) => {
+      try {
+        handlers.onStageProgress?.(JSON.parse((ev as MessageEvent).data));
+      } catch {
+        // ignore
       }
     });
     es.addEventListener("workspace_updated", () => handlers.onWorkspaceUpdated?.());

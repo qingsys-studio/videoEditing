@@ -1,0 +1,81 @@
+"""AI 导演秘书内核公共导出（严格只读 + 提案生成，零状态写副作用）。"""
+
+from engine.agent.context_builder import (
+    DEFAULT_DIRECTOR_SYSTEM_PROMPT,
+    ResolvedMention,
+    build_director_context_block,
+    load_system_prompt,
+    resolve_mentions,
+)
+from engine.agent.director_service import (
+    DirectorAgentService,
+    append_system_feedback,
+    hydrate_chat_with_proposals,
+    load_chat_messages,
+    save_chat_messages,
+    truncate_and_prepare_resend,
+)
+from engine.agent.llm_client import (
+    DEFAULT_ABORT_REGISTRY,
+    AbortRegistry,
+    StreamAbortedError,
+    StreamEvent,
+    StreamingLLMClient,
+)
+from engine.agent.proposal_store import (
+    PROPOSAL_CONFIRMED,
+    PROPOSAL_EXPIRED,
+    PROPOSAL_FAILED,
+    PROPOSAL_PENDING,
+    PROPOSAL_REJECTED,
+    ActionProposal,
+    create_proposal,
+    expire_proposals_by_ids,
+    get_proposal,
+    load_proposals,
+    update_proposal_status,
+    validate_proposal_freshness,
+)
+from engine.agent.tools import (
+    PROPOSAL_TOOLS,
+    READONLY_TOOLS,
+    ToolExecResult,
+    execute_director_tool,
+    get_director_tool_schemas,
+)
+
+__all__ = [
+    "ActionProposal",
+    "AbortRegistry",
+    "DEFAULT_ABORT_REGISTRY",
+    "DEFAULT_DIRECTOR_SYSTEM_PROMPT",
+    "DirectorAgentService",
+    "PROPOSAL_CONFIRMED",
+    "PROPOSAL_EXPIRED",
+    "PROPOSAL_FAILED",
+    "PROPOSAL_PENDING",
+    "PROPOSAL_REJECTED",
+    "PROPOSAL_TOOLS",
+    "READONLY_TOOLS",
+    "ResolvedMention",
+    "StreamAbortedError",
+    "StreamEvent",
+    "StreamingLLMClient",
+    "ToolExecResult",
+    "append_system_feedback",
+    "build_director_context_block",
+    "create_proposal",
+    "execute_director_tool",
+    "expire_proposals_by_ids",
+    "get_director_tool_schemas",
+    "get_proposal",
+    "hydrate_chat_with_proposals",
+    "load_chat_messages",
+    "load_proposals",
+    "load_system_prompt",
+    "resolve_mentions",
+    "save_chat_messages",
+    "truncate_and_prepare_resend",
+    "update_proposal_status",
+    "validate_proposal_freshness",
+]

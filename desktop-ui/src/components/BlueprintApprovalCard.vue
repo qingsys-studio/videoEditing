@@ -1,13 +1,32 @@
 <script setup lang="ts">
 import { ref, watch } from "vue";
 import type { EditBlueprint, FxStyleItem } from "../api/studio";
+import DirectorTreatmentCard from "./cinema/DirectorTreatmentCard.vue";
+import ShotRefineDrawer from "./cinema/ShotRefineDrawer.vue";
 
 const props = defineProps<{
   blueprint: EditBlueprint;
   fxStyles: FxStyleItem[];
   canApprove: boolean;
+  canRerenderShot?: boolean;
   busy: boolean;
 }>();
+
+const colorThemeOptions = [
+  { id: "obsidian_neon_dark", label: "深空霓虹蓝" },
+  { id: "amber_tension", label: "警戒琥珀红" },
+  { id: "emerald_telemetry", label: "遥测信号绿" },
+  { id: "solar_gold_climax", label: "高能耀金" },
+];
+
+function getBeatColorTheme(beat: any): string {
+  return String(beat?.color_theme || beat?.lookdev_preset || "obsidian_neon_dark");
+}
+
+function setBeatColorTheme(beat: any, val: string) {
+  beat.color_theme = val;
+  beat.lookdev_preset = val;
+}
 
 const emit = defineEmits<{
   (e: "save-blueprint", blueprint: EditBlueprint): void;
@@ -16,6 +35,7 @@ const emit = defineEmits<{
 }>();
 
 const draft = ref<EditBlueprint>(JSON.parse(JSON.stringify(props.blueprint)));
+const expandedRefineShotId = ref<string>("");
 
 watch(
   () => props.blueprint,
@@ -75,6 +95,9 @@ function syncDuration(shot: any, val: number) {
       </div>
     </div>
 
+    <!-- 电影工业导演阐述卡片 -->
+    <DirectorTreatmentCard :treatment="(draft as any).director_treatment || null" />
+
     <!-- AI 风格选型推理 -->
     <div v-if="draft.style_reasoning" class="reasoning-box">
       <span class="reasoning-label">AI 风格推理</span>
@@ -86,7 +109,15 @@ function syncDuration(shot: any, val: number) {
       <div v-for="beat in draft.beats" :key="beat.beat_id" class="beat-item">
         <div class="beat-meta">
           <span class="mono">{{ beat.beat_id }}</span>
-          <span class="theme-chip">{{ beat.lookdev_preset || 'default' }}</span>
+          <select
+            class="theme-select"
+            :value="getBeatColorTheme(beat)"
+            @change="setBeatColorTheme(beat, ($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="ct in colorThemeOptions" :key="ct.id" :value="ct.id">
+              {{ ct.label }}
+            </option>
+          </select>
         </div>
         <input
           type="text"
@@ -137,12 +168,27 @@ function syncDuration(shot: any, val: number) {
             type="button"
             class="btn-rerender"
             :disabled="busy"
+            title="展开电影语法、程序转译解释并一句话精调本镜"
+            @click="expandedRefineShotId = expandedRefineShotId === shot.shot_id ? '' : shot.shot_id"
+          >
+            {{ expandedRefineShotId === shot.shot_id ? "收起精调" : "🎬 导演精调" }}
+          </button>
+          <button
+            v-if="canRerenderShot"
+            type="button"
+            class="btn-rerender"
+            :disabled="busy"
             title="仅清除该镜缓存并重新渲染该镜后快速封装成片"
             @click="emit('rerender-shot', shot.shot_id)"
           >
             单镜重渲
           </button>
         </div>
+        <ShotRefineDrawer
+          v-if="expandedRefineShotId === shot.shot_id"
+          :shot="shot"
+          @refined="emit('save-blueprint', draft)"
+        />
       </div>
     </div>
   </div>
@@ -235,11 +281,12 @@ function syncDuration(shot: any, val: number) {
   color: var(--text-secondary);
 }
 
-.theme-chip {
+.theme-select {
   font-size: 10px;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
-  background: rgba(148, 163, 184, 0.14);
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.25);
   color: var(--accent);
 }
 

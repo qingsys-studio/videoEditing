@@ -1,146 +1,255 @@
 <script setup lang="ts">
-import { ref, nextTick, watch } from "vue";
-import type { DirectorChatMessage, EditBlueprint, FxStyleItem } from "../api/studio";
+import { computed, nextTick, ref, watch } from "vue";
+import type {
+  DirectorChatMessage,
+  EditBlueprint,
+  FxStyleItem,
+  MediaAssetItem,
+} from "../services/apiClient";
 import BlueprintApprovalCard from "./BlueprintApprovalCard.vue";
+import ChatMessageBubble from "./chat/ChatMessageBubble.vue";
+import DirectorWelcomeHero from "./chat/DirectorWelcomeHero.vue";
+import MentionPopover, { type MentionCandidate } from "./chat/MentionPopover.vue";
 
 const props = defineProps<{
   messages: DirectorChatMessage[];
   activeBlueprint: EditBlueprint | null;
   fxStyles: FxStyleItem[];
+  mediaAssets: MediaAssetItem[];
   awaitingApproval: boolean;
+  hasRenderedOutput?: boolean;
   sending: boolean;
   workspaceOpened: boolean;
+  llmConfigured?: boolean;
 }>();
 
 const emit = defineEmits<{
   (e: "send", text: string): void;
+  (e: "quick-start", prompt: string): void;
+  (e: "open-settings"): void;
+  (e: "open-assets"): void;
+  (e: "stop-stream"): void;
+  (e: "clear-chat"): void;
+  (e: "confirm-proposal", proposalId: string): void;
+  (e: "reject-proposal", proposalId: string): void;
+  (e: "edit-resend", messageId: string, newText: string): void;
   (e: "save-blueprint", bp: EditBlueprint): void;
   (e: "approve-render", bp: EditBlueprint): void;
   (e: "rerender-shot", shotId: string): void;
 }>();
 
-const inputText = ref("");
-const feedRef = ref<HTMLElement | null>(null);
+const draft = ref("");
+const feedEl = ref<HTMLElement | null>(null);
+const inputEl = ref<HTMLTextAreaElement | null>(null);
+const showMention = ref(false);
+const mentionQuery = ref("");
+const mentionStartIdx = ref(-1);
+const manualBlueprintExpanded = ref(false);
+let justPasted = false;
 
-const quickPrompts = [
-  "分析素材并生成 20 秒硬核产品宣发分镜",
-  "把第 2 镜换成精密工业 CAD 蓝图风，缩短到 2.2 秒",
-  "把第 3 镜换成二次元速度线冲击风",
-  "确认分镜并开始渲染",
-];
+const showBlueprintCard = computed(
+  () => Boolean(props.activeBlueprint) && (props.awaitingApproval || manualBlueprintExpanded.value)
+);
 
 watch(
-  () => props.messages.length,
-  async () => {
-    await nextTick();
-    if (feedRef.value) {
-      feedRef.value.scrollTop = feedRef.value.scrollHeight;
-    }
+  () => props.awaitingApproval,
+  (waiting) => {
+    if (!waiting) manualBlueprintExpanded.value = false;
   }
 );
 
-function handleSend(overrideText?: string) {
-  const txt = (overrideText ?? inputText.value).trim();
-  if (!txt || props.sending) return;
-  emit("send", txt);
-  if (!overrideText) inputText.value = "";
+const quickPrompts = [
+  "分析当前素材，为我规划一份 20 秒产品宣发方案",
+  "把 @S01 改成二次元高能速度线风格并缩短到 2 秒",
+  "列出当前可用特效风格，并推荐最适合这套素材的混搭方案",
+  "确认当前分镜，帮我准备放行渲染",
+];
+
+const mentionCandidates = computed<MentionCandidate[]>(() => {
+  const list: MentionCandidate[] = [];
+  for (const sh of props.activeBlueprint?.assembly_plan?.shots || []) {
+    if (sh.shot_id) {
+      list.push({
+        token: `@${sh.shot_id}`,
+        label: sh.shot_id,
+        kind: "shot",
+        detail: `${sh.timeline_duration_sec || sh.duration_sec || 2}s · ${sh.motion_spec?.fx_style || "auto"}`,
+      });
+    }
+  }
+  for (const m of props.mediaAssets || []) {
+    list.push({
+      token: `@${m.filename}`,
+      label: m.filename,
+      kind: "media",
+      detail: m.semantic_description || `${m.width || 0}x${m.height || 0}`,
+    });
+  }
+  for (const fx of props.fxStyles || []) {
+    list.push({
+      token: `@${fx.id}`,
+      label: fx.display_name,
+      kind: "fx_style",
+      detail: fx.summary,
+    });
+  }
+  return list;
+});
+
+function scrollToBottom() {
+  nextTick(() => {
+    if (feedEl.value) feedEl.value.scrollTop = feedEl.value.scrollHeight;
+  });
+}
+
+watch(() => props.messages.length, scrollToBottom);
+watch(() => props.messages[props.messages.length - 1]?.content, scrollToBottom);
+watch(() => props.awaitingApproval, scrollToBottom);
+
+function onPaste() {
+  // 保护粘贴逻辑：粘贴含 @ 的邮箱/路径文本时不误触发候选弹窗
+  justPasted = true;
+  showMention.value = false;
+  setTimeout(() => {
+    justPasted = false;
+  }, 50);
+}
+
+function onInput() {
+  if (justPasted || !inputEl.value) return;
+  const cursor = inputEl.value.selectionStart ?? draft.value.length;
+  const before = draft.value.slice(0, cursor);
+  const m = before.match(/(?:^|[\s，。；！？(（])@([A-Za-z0-9_.\-\u4e00-\u9fff]*)$/);
+  if (m) {
+    mentionQuery.value = m[1] || "";
+    mentionStartIdx.value = cursor - m[1].length - 1;
+    showMention.value = true;
+  } else {
+    showMention.value = false;
+  }
+}
+
+function selectMention(token: string) {
+  if (!inputEl.value || mentionStartIdx.value < 0) {
+    draft.value += `${token} `;
+    showMention.value = false;
+    return;
+  }
+  const cursor = inputEl.value.selectionStart ?? draft.value.length;
+  const prefix = draft.value.slice(0, mentionStartIdx.value);
+  const suffix = draft.value.slice(cursor);
+  draft.value = `${prefix}${token} ${suffix}`;
+  showMention.value = false;
+  nextTick(() => inputEl.value?.focus());
+}
+
+function submit(text?: string) {
+  const content = (text ?? draft.value).trim();
+  if (!content || props.sending || !props.workspaceOpened) return;
+  showMention.value = false;
+  if (text === undefined) draft.value = "";
+  emit("send", content);
 }
 </script>
 
 <template>
   <main class="chat-pane">
-    <div class="quick-bar">
+    <div v-if="workspaceOpened && messages.length > 0" class="quick-bar">
+      <span class="chat-bar-title">🎬 AI 导演对话</span>
       <button
-        v-for="q in quickPrompts"
-        :key="q"
-        class="capsule"
-        :disabled="!workspaceOpened || sending"
-        @click="handleSend(q)"
+        type="button"
+        class="btn-clear-chat"
+        :disabled="sending"
+        @click="emit('clear-chat')"
       >
-        {{ q }}
+        清空对话
       </button>
     </div>
 
-    <div ref="feedRef" class="chat-feed">
-      <div v-if="!workspaceOpened" class="welcome-card">
-        <h3>欢迎使用 ClipForge Studio</h3>
-        <p>
-          请先在左侧选择或新建工作空间，并指定素材目录（media）与可选的项目背景文档。
-          配置完成后即可直接在此用自然语言指挥 AI 导演规划分镜、混搭 3D 特效并一键渲染成片。
-        </p>
-      </div>
+    <div ref="feedEl" class="chat-feed">
+      <DirectorWelcomeHero
+        v-if="!workspaceOpened || messages.length === 0"
+        :workspace-opened="workspaceOpened"
+        :llm-configured="Boolean(llmConfigured)"
+        :sending="sending"
+        @quick-start="emit('quick-start', $event)"
+        @send="submit($event)"
+        @open-settings="emit('open-settings')"
+        @open-assets="emit('open-assets')"
+      />
 
-      <div v-else-if="!messages.length" class="welcome-card">
-        <h3>AI 导演对话中枢</h3>
-        <p>
-          工作空间已就绪！直接告诉我你想创作的视频方向（如“用二次元和科技遥测混搭做一个 20 秒产品宣发片”），
-          AI 导演将自动识别意图、规划分镜并在对话中弹出可编辑审批卡片。
-        </p>
-      </div>
-
-      <div
+      <ChatMessageBubble
         v-for="msg in messages"
         :key="msg.id"
-        class="msg-bubble"
-        :class="msg.role"
+        :message="msg"
+        :disabled="sending"
+        @confirm-proposal="(id) => emit('confirm-proposal', id)"
+        @reject-proposal="(id) => emit('reject-proposal', id)"
+        @submit-decision="(txt) => emit('send', txt)"
+        @edit-resend="(id, txt) => emit('edit-resend', id, txt)"
+      />
+
+      <!-- 审批卡片门控：仅 WAITING_APPROVAL 自动展开，其他状态默认收起为轻量折叠条 -->
+      <div
+        v-if="activeBlueprint && !awaitingApproval && !manualBlueprintExpanded"
+        class="blueprint-collapsed-bar"
       >
-        <div class="msg-role">
-          <span>{{ msg.role === "user" ? "制片人 (你)" : "AI 导演引擎" }}</span>
-          <span class="msg-time">{{ msg.timestamp?.slice(11, 19) || "" }}</span>
-        </div>
-
-        <details v-if="msg.reasoning_text" class="thinking-collapse">
-          <summary>查看思考过程（{{ msg.reasoning_text.length }} 字）</summary>
-          <pre class="thinking-body">{{ msg.reasoning_text }}</pre>
-        </details>
-
-        <div class="msg-text">{{ msg.content }}</div>
-
-        <BlueprintApprovalCard
-          v-if="msg.blueprint_card"
-          :blueprint="msg.blueprint_card"
-          :fx-styles="fxStyles"
-          :can-approve="awaitingApproval"
-          :busy="sending"
-          @save-blueprint="emit('save-blueprint', $event)"
-          @approve-render="emit('approve-render', $event)"
-          @rerender-shot="emit('rerender-shot', $event)"
-        />
+        <span>
+          📋 当前分镜蓝图（{{ activeBlueprint.assembly_plan?.shots?.length || 0 }} 镜）已收起
+        </span>
+        <button type="button" class="btn-expand-bp" @click="manualBlueprintExpanded = true">
+          展开查看 / 单镜微调
+        </button>
       </div>
 
-      <!-- 若当前工作区已有待审批蓝图但对话历史为空，也直接内嵌展示 -->
-      <div v-if="awaitingApproval && activeBlueprint && !messages.some((m) => m.blueprint_card)" class="msg-bubble assistant">
-        <div class="msg-role">
-          <span>AI 导演引擎</span>
-          <span class="msg-time">WAITING_APPROVAL</span>
-        </div>
-        <div class="msg-text">当前工作空间存在待确认的分镜蓝图，你可以直接微调并放行渲染：</div>
-        <BlueprintApprovalCard
-          :blueprint="activeBlueprint"
-          :fx-styles="fxStyles"
-          :can-approve="awaitingApproval"
-          :busy="sending"
-          @save-blueprint="emit('save-blueprint', $event)"
-          @approve-render="emit('approve-render', $event)"
-          @rerender-shot="emit('rerender-shot', $event)"
-        />
-      </div>
+      <BlueprintApprovalCard
+        v-if="showBlueprintCard && activeBlueprint"
+        :blueprint="activeBlueprint"
+        :fx-styles="fxStyles"
+        :can-approve="awaitingApproval"
+        :can-rerender-shot="Boolean(hasRenderedOutput)"
+        :busy="sending"
+        @save-blueprint="(bp: EditBlueprint) => emit('save-blueprint', bp)"
+        @approve-render="(bp: EditBlueprint) => emit('approve-render', bp)"
+        @rerender-shot="(sid: string) => emit('rerender-shot', sid)"
+      />
     </div>
 
     <div class="composer">
+      <MentionPopover
+        :visible="showMention"
+        :query="mentionQuery"
+        :candidates="mentionCandidates"
+        @select="selectMention"
+        @close="showMention = false"
+      />
       <textarea
-        v-model="inputText"
+        ref="inputEl"
+        v-model="draft"
         rows="2"
-        :disabled="!workspaceOpened || sending"
-        placeholder="输入导演指令，例如：用科技遥测风做一条 20 秒产品宣发片，突出 60 FPS 实时渲染（Enter 发送，Shift+Enter 换行）"
-        @keydown.enter.exact.prevent="handleSend()"
+        :disabled="!workspaceOpened"
+        placeholder="直接说出你想拍的视频主题、风格或修改要求（输入 @ 可点名镜头，Ctrl+Enter 发送）..."
+        @paste="onPaste"
+        @input="onInput"
+        @keydown.esc="showMention = false"
+        @keydown.ctrl.enter.prevent="submit()"
       />
       <button
-        class="btn-send"
-        :disabled="!workspaceOpened || sending || !inputText.trim()"
-        @click="handleSend()"
+        v-if="sending"
+        type="button"
+        class="btn-stop"
+        @click="emit('stop-stream')"
       >
-        {{ sending ? "处理中..." : "发送指令" }}
+        ■ 停止生成
+      </button>
+      <button
+        v-else
+        type="button"
+        class="btn-send"
+        :disabled="!workspaceOpened || !draft.trim()"
+        @click="submit()"
+      >
+        发送
       </button>
     </div>
   </main>
@@ -151,168 +260,167 @@ function handleSend(overrideText?: string) {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--bg-canvas);
+  min-height: 0;
+  min-width: 0;
   overflow: hidden;
+  background: var(--bg-canvas);
 }
 
 .quick-bar {
-  padding: 10px 16px;
+  flex-shrink: 0;
   display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
   border-bottom: 1px solid var(--border-subtle);
-  background: rgba(17, 23, 35, 0.72);
+  background: rgba(17, 23, 35, 0.7);
 }
 
-.capsule {
+.quick-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 12px 4px 0;
+  mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 92%, transparent 100%);
+}
+
+.chip {
+  flex-shrink: 0;
+  max-width: 196px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
-  color: var(--text-secondary);
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
+  padding: 5px 10px;
   border-radius: 999px;
-  padding: 5px 11px;
-  transition: border-color 0.15s, color 0.15s;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+.chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text-primary);
 }
 
-.capsule:hover:not(:disabled) {
-  color: var(--accent);
-  border-color: var(--border-strong);
-}
-
-.capsule:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.btn-clear-chat {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  color: #fca5a5;
+  cursor: pointer;
 }
 
 .chat-feed {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px;
+  overflow-x: hidden;
+  padding: 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.welcome-card {
-  margin: auto 0;
-  padding: 24px;
-  border-radius: var(--radius-lg);
-  background: radial-gradient(circle at top left, rgba(56, 189, 248, 0.12), var(--bg-panel));
-  border: 1px solid var(--border-subtle);
+.welcome-empty {
+  margin: auto;
+  text-align: center;
+  max-width: 440px;
+  color: var(--text-secondary);
+  line-height: 1.7;
 }
-
-.welcome-card h3 {
-  margin: 0 0 8px;
+.welcome-title {
   font-size: 16px;
+  font-weight: 700;
   color: var(--text-primary);
-}
-
-.welcome-card p {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-secondary);
-  line-height: 1.65;
-}
-
-.msg-bubble {
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  border: 1px solid var(--border-subtle);
-  max-width: 96%;
-}
-
-.msg-bubble.user {
-  align-self: flex-end;
-  background: rgba(56, 189, 248, 0.12);
-  border-color: rgba(56, 189, 248, 0.3);
-}
-
-.msg-bubble.assistant {
-  align-self: flex-start;
-  width: 100%;
-  background: var(--bg-panel);
-}
-
-.msg-role {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-bottom: 6px;
-}
-
-.msg-text {
-  font-size: 13px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-}
-
-.thinking-collapse {
   margin-bottom: 8px;
-  background: rgba(15, 23, 42, 0.7);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  border-radius: var(--radius-sm);
-  padding: 6px 10px;
 }
-
-.thinking-collapse summary {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-}
-
-.thinking-body {
-  margin: 8px 0 2px;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(148, 163, 184, 0.2);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  line-height: 1.55;
+.welcome-sub {
+  margin-top: 8px;
+  font-size: 12px;
   color: var(--text-muted);
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .composer {
+  flex-shrink: 0;
+  position: relative;
+  display: flex;
+  gap: 10px;
   padding: 12px 16px;
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-panel);
-  display: flex;
-  gap: 10px;
-  align-items: flex-end;
 }
 
 .composer textarea {
   flex: 1;
   resize: none;
   background: var(--bg-input);
+  color: var(--text-primary);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   padding: 10px 12px;
   font-size: 13px;
-  line-height: 1.45;
-  outline: none;
+  line-height: 1.5;
 }
-
 .composer textarea:focus {
-  border-color: var(--border-strong);
+  outline: none;
+  border-color: var(--accent);
 }
 
 .btn-send {
-  height: 44px;
-  padding: 0 18px;
+  width: 86px;
   border-radius: var(--radius-md);
   border: none;
   background: var(--accent);
-  color: #081221;
+  color: #04131f;
   font-weight: 700;
   font-size: 13px;
+  cursor: pointer;
+}
+.btn-send:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
-.btn-send:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.btn-stop {
+  width: 96px;
+  border-radius: var(--radius-md);
+  border: none;
+  background: var(--danger);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.blueprint-collapsed-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(22, 31, 46, 0.72);
+  border: 1px dashed var(--border-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.btn-expand-bp {
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
 }
 </style>

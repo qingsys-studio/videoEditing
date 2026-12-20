@@ -1,0 +1,21 @@
+id: vibe_editorial_cinema_v1
+name: 高级动态视觉美学宪章（去 PPT 化 · Vibe-Motion 标准）
+version: "1.0"
+forbid_ppt_header: true
+forbid_corner_pills: true
+max_headline_chars: 10
+min_whitespace_ratio: 0.35
+color_ratio_rule: "60-30-10（60%纯净呼吸空间 + 30%主体真实材质色 + 10%单一克制点缀色，如黑曜石+琥珀金，或暖米纸+墨黑朱砂）"
+surface_harmony_rule: "浅白底软件/网页截图严禁整张生硬贴在黑金宇宙背景上；必须使用 ROI 局部特写裁切（roi_reveal_2d），或切换至暖米白手稿无缝画布（editorial_paper_canvas）实现明暗自然融合。"
+anti_patterns:
+  - "左上角挂死板栏目标题栏（如 | 左改右变）"
+  - "右上角挂网页风圆角状态胶囊（如 2.5D DEPTH POP-OUT）"
+  - "画框套画框（发光粗边框套黑框再套大白底网页）"
+  - "与主题无关的通用 3D 二十面体大石头凑镜头"
+  - "青紫粉高饱和廉价霓虹同时混闪"
+  - "放大镜或特写镜头对准画面纯白空白区"
+stage_selection_policy:
+  left_2d_right_3d_static: "roi_reveal_2d"
+  light_white_multi_cards: "editorial_paper_canvas"
+  dark_code_compare: "split_scan_ar"
+  studio_hero_outro: "studio_pbr_showcase"

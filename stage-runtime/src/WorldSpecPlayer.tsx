@@ -7,6 +7,7 @@ import { SubtitleOverlay2D } from "./legacy/subtitles/SubtitleOverlay2D";
 import type { ShotSpecInput } from "./legacy/types";
 import { ComposableWorld3D, WorldEntitySpec } from "./world/ComposableWorld3D";
 import { DiagramEdgeSpec, DiagramNodeSpec, InfiniteDiagramCanvas2D } from "./world/InfiniteDiagramCanvas2D";
+import { MeadowMood, PastoralMeadow3D } from "./world/PastoralMeadow3D";
 import { SharpUiFocusStage2D } from "./world/SharpUiFocusStage2D";
 
 export interface WorldSpecOverlay {
@@ -90,7 +91,15 @@ export const WorldSpecPlayer: React.FC<{
 
   let stageNode: React.ReactNode;
 
-  if (primaryEntity?.actor_type === "diagram_2d") {
+  if (entityProps.story_stage === "pastoral_meadow") {
+    stageNode = (
+      <PastoralMeadow3D
+        mood={(entityProps.mood as MeadowMood) || "morning"}
+        cutStartSec={cutStart}
+        cutEndSec={cutEnd}
+      />
+    );
+  } else if (primaryEntity?.actor_type === "diagram_2d") {
     stageNode = (
       <InfiniteDiagramCanvas2D
         title={String(activeHeadline?.props?.text || entityProps.title || "逻辑图解与架构推演")}

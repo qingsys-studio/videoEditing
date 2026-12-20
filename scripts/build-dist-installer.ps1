@@ -61,6 +61,25 @@ try {
 $UiDest = Join-Path $AppDir "ui"
 Copy-Item -Path (Join-Path $UiDir "dist") -Destination $UiDest -Recurse -Force
 
+# 1.5 构建纯静态舞台引擎 (stage-runtime) 并复制到 build-staging/app/stage-runtime/（彻底零 Node.js 运行期依赖）
+$StageDir = Join-Path $RepoRoot "stage-runtime"
+if (Test-Path -LiteralPath (Join-Path $StageDir "package.json")) {
+    Write-Host "[1.5/4] 构建纯静态 2D/3D 舞台引擎 (stage-runtime)..." -ForegroundColor Yellow
+    Push-Location $StageDir
+    try {
+        if (-not (Test-Path (Join-Path $StageDir "node_modules"))) {
+            npm install --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "stage-runtime npm install 失败" }
+        }
+        npm run build
+        if ($LASTEXITCODE -ne 0) { throw "stage-runtime npm run build 失败" }
+    } finally {
+        Pop-Location
+    }
+    $StageDest = Join-Path $AppDir "stage-runtime"
+    Copy-Item -Path (Join-Path $StageDir "dist") -Destination $StageDest -Recurse -Force
+}
+
 # 2. 发布 .NET 10 原生外壳至 build-staging/app/
 Write-Host "[2/4] 发布 .NET 10 原生桌面外壳 (ClipForgeStudio)..." -ForegroundColor Yellow
 dotnet publish $ShellCsproj -c Release -r win-x64 --self-contained false -o $AppDir --nologo
@@ -90,6 +109,20 @@ foreach ($f in $AllEngineFiles) {
     }
     Copy-Item -LiteralPath $f.FullName -Destination $dst -Force
 }
+Copy-Item -LiteralPath (Join-Path $RepoRoot "source\VERSION") -Destination (Join-Path $EngineDest "VERSION") -Force
+
+# 3.5 自动探测并随安装包内置便携版 ffmpeg.exe / ffprobe.exe 至 build-staging/app/bin/（普通用户开箱即用）
+$BinDest = Join-Path $AppDir "bin"
+New-Item -ItemType Directory -Path $BinDest -Force | Out-Null
+$BundledBinCount = 0
+foreach ($toolName in @("ffmpeg.exe", "ffprobe.exe")) {
+    $cmdInfo = Get-Command $toolName -ErrorAction SilentlyContinue
+    if ($cmdInfo -and $cmdInfo.Source -and (Test-Path -LiteralPath $cmdInfo.Source)) {
+        Copy-Item -LiteralPath $cmdInfo.Source -Destination (Join-Path $BinDest $toolName) -Force
+        $BundledBinCount++
+    }
+}
+Write-Host "    内置基础媒体工具 ($BundledBinCount/2) -> staging/app/bin/" -ForegroundColor DarkCyan
 
 # 4. 生成单文件安装器 dist\ClipForgeStudio-Setup-v<VERSION>.exe
 $FinalExe = Join-Path $DistDir "ClipForgeStudio-Setup-v$Version.exe"

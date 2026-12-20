@@ -200,6 +200,7 @@ public partial class MainWindow : Window
                  $"$s = $ws.CreateShortcut('{shortcutPath.Replace("'", "''")}'); " +
                  $"$s.TargetPath = '{targetPath.Replace("'", "''")}'; " +
                  $"$s.WorkingDirectory = '{workingDir.Replace("'", "''")}'; " +
+                 $"$s.IconLocation = '{targetPath.Replace("'", "''")},0'; " +
                  $"$s.Description = '{description.Replace("'", "''")}'; " +
                  $"$s.Save()";
         var psi = new ProcessStartInfo

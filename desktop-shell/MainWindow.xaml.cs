@@ -162,10 +162,11 @@ public partial class MainWindow : Window
             psi.ArgumentList.Add(defaultWs);
         }
 
+        var stderrTail = new System.Text.StringBuilder();
         _backendProcess = Process.Start(psi)
             ?? throw new InvalidOperationException("无法启动 Python 导演引擎进程");
 
-        // 异步排空标准输出，防止缓冲区阻塞子进程
+        // 对称异步排空 StandardOutput 与 StandardError，彻底消除管道缓冲区写满挂死后端的隐患
         _ = Task.Run(async () =>
         {
             try
@@ -177,13 +178,34 @@ public partial class MainWindow : Window
             }
             catch { /* ignore */ }
         });
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                while (_backendProcess != null && !_backendProcess.HasExited)
+                {
+                    var line = await _backendProcess.StandardError.ReadLineAsync();
+                    if (line == null) break;
+                    lock (stderrTail)
+                    {
+                        if (stderrTail.Length > 4000) stderrTail.Remove(0, stderrTail.Length - 2000);
+                        stderrTail.AppendLine(line);
+                    }
+                }
+            }
+            catch { /* ignore */ }
+        });
 
         var healthUrl = $"http://127.0.0.1:{_backendPort}/api/health";
         for (int attempt = 0; attempt < 40; attempt++)
         {
             if (_backendProcess.HasExited)
             {
-                var err = await _backendProcess.StandardError.ReadToEndAsync();
+                string err;
+                lock (stderrTail)
+                {
+                    err = stderrTail.ToString();
+                }
                 throw new InvalidOperationException($"Python 引擎异常退出 (code={_backendProcess.ExitCode}): {err}");
             }
             try

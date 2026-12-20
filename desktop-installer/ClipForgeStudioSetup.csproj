@@ -8,6 +8,7 @@
     <AssemblyName>ClipForgeStudio-Setup</AssemblyName>
     <RootNamespace>ClipForgeStudioSetup</RootNamespace>
     <Product>ClipForge Studio Setup</Product>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
   </PropertyGroup>

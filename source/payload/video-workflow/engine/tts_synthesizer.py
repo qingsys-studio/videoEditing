@@ -13,6 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+import copy
 import json
 import os
 import shutil
@@ -21,8 +22,10 @@ import sys
 
 import yaml
 
-from engine.ffmpeg_assembler import probe_media
+from engine.ffmpeg_assembler import probe_media, resolve_media_binary
 from engine.state_machine import resolve_production_dir, utc_now_iso
+from engine.storage.atomic_io import atomic_write_json
+from engine.storage.run_store import resolve_effective_work_dir, save_aligned_timeline
 
 
 DEFAULT_EDGE_VOICE = "zh-CN-YunxiNeural"
@@ -49,6 +52,38 @@ class TTSSynthesisResult:
     segments: List[BeatVoiceSegment]
     total_duration_sec: float
     engine_used: str
+
+
+def _build_word_timings(text: str, start_sec: float, end_sec: float) -> List[Dict[str, Any]]:
+    """按有效字词权重将句子时间窗精准切分为词级时间片（供 2D 逐词高亮卡点字幕消费）。"""
+    clean = " ".join((text or "").strip().split())
+    if not clean:
+        return []
+    tokens: List[str] = []
+    buf = ""
+    for ch in clean:
+        if ch.isascii() and (ch.isalnum() or ch in "._-"):
+            buf += ch
+        else:
+            if buf:
+                tokens.append(buf)
+                buf = ""
+            if not ch.isspace():
+                tokens.append(ch)
+    if buf:
+        tokens.append(buf)
+    if not tokens:
+        return []
+    weights = [0.35 if t in "，。、；：！？,.!?;:" else max(1.0, len(t) * 0.55) for t in tokens]
+    total_w = sum(weights) or 1.0
+    span = max(0.2, end_sec - start_sec)
+    cur = start_sec
+    out: List[Dict[str, Any]] = []
+    for tok, w in zip(tokens, weights):
+        seg = span * (w / total_w)
+        out.append({"text": tok, "start": round(cur, 3), "end": round(cur + seg, 3)})
+        cur += seg
+    return out
 
 
 def _wrap_caption_lines(text: str, max_chars_per_line: int = 16) -> List[str]:
@@ -91,13 +126,40 @@ def _measure_audio_duration(path: Path) -> float:
     return 0.0
 
 
+def _ffmpeg_bin() -> Optional[str]:
+    return resolve_media_binary("ffmpeg") or shutil.which("ffmpeg")
+
+
+def _trim_silence_and_measure(raw_in: Path, out_wav: Path) -> Optional[float]:
+    """转为 48kHz 立体声 WAV 并裁剪首尾多余静音，随后用 ffprobe 精确测量真实语音时长。"""
+    ff = _ffmpeg_bin()
+    if not ff:
+        return None
+    trim_filter = (
+        "silenceremove=start_periods=1:start_silence=0.04:start_threshold=-45dB,"
+        "areverse,silenceremove=start_periods=1:start_silence=0.04:start_threshold=-45dB,areverse"
+    )
+    r_trim = _run_cmd(
+        [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw_in), "-af", trim_filter, "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
+    )
+    dur = _measure_audio_duration(out_wav) if (r_trim.returncode == 0 and out_wav.is_file()) else 0.0
+    if dur < 0.15:
+        # 极端静音或极短句回退不裁静音直接转码
+        r_raw = _run_cmd(
+            [ff, "-y", "-hide_banner", "-loglevel", "error", "-i", str(raw_in), "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
+        )
+        if r_raw.returncode != 0 or not out_wav.is_file():
+            return None
+        dur = _measure_audio_duration(out_wav)
+    return dur if dur > 0 else None
+
+
 def _synthesize_with_edge_tts(text: str, out_wav: Path, voice: str) -> Optional[float]:
     edge_bin = shutil.which("edge-tts")
     tmp_mp3 = out_wav.with_suffix(".mp3")
     if edge_bin:
         cmd = [edge_bin, "--voice", voice, "--text", text, "--write-media", str(tmp_mp3)]
     else:
-        # 尝试 python -m edge_tts
         probe_mod = _run_cmd([sys.executable, "-c", "import edge_tts"])
         if probe_mod.returncode != 0:
             return None
@@ -106,33 +168,12 @@ def _synthesize_with_edge_tts(text: str, out_wav: Path, voice: str) -> Optional[
     r = _run_cmd(cmd, timeout=45)
     if r.returncode != 0 or not tmp_mp3.is_file():
         return None
-
-    r_conv = _run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(tmp_mp3),
-            "-ar",
-            "48000",
-            "-ac",
-            "2",
-            "-c:a",
-            "pcm_s16le",
-            str(out_wav),
-        ]
-    )
+    dur = _trim_silence_and_measure(tmp_mp3, out_wav)
     try:
         tmp_mp3.unlink(missing_ok=True)
     except OSError:
         pass
-    if r_conv.returncode != 0 or not out_wav.is_file():
-        return None
-    dur = _measure_audio_duration(out_wav)
-    return dur if dur > 0 else None
+    return dur
 
 
 def _synthesize_with_windows_sapi(text: str, out_wav: Path) -> Optional[float]:
@@ -153,34 +194,14 @@ def _synthesize_with_windows_sapi(text: str, out_wav: Path) -> Optional[float]:
     if r.returncode != 0 or not raw_wav.is_file() or raw_wav.stat().st_size < 1024:
         return None
 
-    if shutil.which("ffmpeg"):
-        r_conv = _run_cmd(
-            [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-i",
-                str(raw_wav),
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                str(out_wav),
-            ]
-        )
+    if _ffmpeg_bin():
+        dur = _trim_silence_and_measure(raw_wav, out_wav)
         try:
             raw_wav.unlink(missing_ok=True)
         except OSError:
             pass
-        if r_conv.returncode != 0 or not out_wav.is_file():
-            return None
-    else:
-        raw_wav.replace(out_wav)
-
+        return dur
+    raw_wav.replace(out_wav)
     dur = _measure_audio_duration(out_wav)
     return dur if dur > 0 else None
 
@@ -188,28 +209,10 @@ def _synthesize_with_windows_sapi(text: str, out_wav: Path) -> Optional[float]:
 def _synthesize_silence_fallback(text: str, out_wav: Path) -> float:
     """无 TTS 后端时的确定性语速估算回退（约 4.5 字/秒）。"""
     est_dur = round(max(1.2, len(text.strip()) / 4.5), 3)
-    if shutil.which("ffmpeg"):
+    ff = _ffmpeg_bin()
+    if ff:
         _run_cmd(
-            [
-                "ffmpeg",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "anullsrc=channel_layout=stereo:sample_rate=48000",
-                "-t",
-                f"{est_dur:.3f}",
-                "-ar",
-                "48000",
-                "-ac",
-                "2",
-                "-c:a",
-                "pcm_s16le",
-                str(out_wav),
-            ]
+            [ff, "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=channel_layout=stereo:sample_rate=48000", "-t", f"{est_dur:.3f}", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)]
         )
     return est_dur
 
@@ -229,9 +232,11 @@ def run_tts_and_timeline_align(
     brief: Dict[str, Any],
     blueprint: Dict[str, Any],
     voice: Optional[str] = None,
+    run_dir: Optional[Path] = None,
 ) -> Optional[TTSSynthesisResult]:
-    """为包含 narration_text 的蓝图合成配音、反向校准镜头时长并产出权威字幕列表。"""
-    production_dir = resolve_production_dir(workspace_root)
+    """为包含 narration_text 的蓝图合成配音、反向校准镜头时长并输出至独立 timeline-aligned.yaml（不篡改 blueprint.yaml）。"""
+    production_dir = Path(run_dir).resolve() if run_dir is not None else resolve_effective_work_dir(workspace_root)
+    blueprint = copy.deepcopy(blueprint)
     beats = blueprint.get("beats") or []
     shots = ((blueprint.get("assembly_plan") or {}).get("shots") or [])
 
@@ -241,10 +246,11 @@ def run_tts_and_timeline_align(
     if not voiced_beats or not shots:
         return None
 
-    # 若已有 Frozen 人工旁白且文件真实存在，不覆盖 Frozen Voice Master
+    # 若已有 Frozen 人工旁白或用户上传的真人干声且文件真实存在，不覆盖真人声音
     voice_cfg = (brief.get("assets") or {}).get("voice") or {}
-    if voice_cfg.get("frozen") and voice_cfg.get("path") and Path(str(voice_cfg["path"])).is_file():
-        return None
+    if voice_cfg.get("path") and Path(str(voice_cfg["path"])).is_file():
+        if voice_cfg.get("frozen") or str(voice_cfg.get("source") or "") in ("uploaded_human", "local_library"):
+            return None
 
     tts_dir = production_dir / "_tts_segments"
     tts_dir.mkdir(parents=True, exist_ok=True)
@@ -316,6 +322,7 @@ def run_tts_and_timeline_align(
                     "end": speech_end,
                     "text": narration,
                     "lines": lines,
+                    "words": _build_word_timings(narration, speech_start, speech_end),
                     "confidence": 1.0,
                     "source_span_ids": [bid],
                     "text_authority": "frozen_script",
@@ -339,11 +346,12 @@ def run_tts_and_timeline_align(
     total_dur = round(cur_t, 3)
     narration_wav = production_dir / "tts-narration.wav"
 
-    # 使用 FFmpeg 按精确全局时间轴拼接所有幕语音为整条 48kHz 立体声主旁白
+    # 使用 FFmpeg（优先内置便携版）按精确全局时间轴拼接所有幕语音为整条 48kHz 立体声主旁白
     valid_segs = [s for s in segments if s.wav_path.is_file()]
-    if valid_segs and shutil.which("ffmpeg"):
+    ff = _ffmpeg_bin()
+    if valid_segs and ff:
         cmd = [
-            "ffmpeg",
+            ff,
             "-y",
             "-hide_banner",
             "-loglevel",
@@ -384,47 +392,33 @@ def run_tts_and_timeline_align(
         ]
         _run_cmd(cmd, timeout=90)
 
-    # 回写校准后的 edit-blueprint.yaml
-    bp_path = production_dir / "edit-blueprint.yaml"
-    bp_path.write_text(yaml.safe_dump(blueprint, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    # 写入独立的 timeline-aligned.yaml，绝不原位篡改已审批的 blueprint.yaml
+    bp_path = save_aligned_timeline(production_dir, blueprint)
 
-    # 自动绑定主旁白到 brief.yaml（若尚未绑定人工旁白）
-    if narration_wav.is_file() and not str(voice_cfg.get("path") or "").strip():
-        brief.setdefault("assets", {}).setdefault("voice", {})["path"] = str(narration_wav.resolve())
-        (production_dir / "brief.yaml").write_text(
-            yaml.safe_dump(brief, allow_unicode=True, sort_keys=False),
-            encoding="utf-8",
-        )
-
-    # 写出符合 R1 Schema 的 canonical-subtitle-cues.json
+    # 写出符合 R1 Schema 的 canonical-subtitle-cues.json（使用原子写）
     full_text = "\n".join(s.narration_text for s in segments)
     cues_path = production_dir / "canonical-subtitle-cues.json"
-    cues_path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "pipeline_id": "subtitle.authority_alignment_v1",
-                "frozen_script": {
-                    "authority": "frozen_script",
-                    "source_path": str(bp_path),
-                    "normalized_text": full_text,
-                },
-                "meta": {
-                    "status": "OK",
-                    "text_authority": "frozen_script",
-                    "alignment": {
-                        "method": "tts_beat_exact_synthesis",
-                        "generated_at": utc_now_iso(),
-                        "engines": sorted(used_engines),
-                    },
-                },
-                "cues": cues,
+    atomic_write_json(
+        cues_path,
+        {
+            "schema_version": 1,
+            "pipeline_id": "subtitle.authority_alignment_v1",
+            "frozen_script": {
+                "authority": "frozen_script",
+                "source_path": str(bp_path),
+                "normalized_text": full_text,
             },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
+            "meta": {
+                "status": "OK",
+                "text_authority": "frozen_script",
+                "alignment": {
+                    "method": "tts_beat_exact_synthesis",
+                    "generated_at": utc_now_iso(),
+                    "engines": sorted(used_engines),
+                },
+            },
+            "cues": cues,
+        },
     )
 
     return TTSSynthesisResult(

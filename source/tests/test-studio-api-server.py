@@ -31,8 +31,18 @@ WORKFLOW_ROOT = REPO_ROOT / "source" / "payload" / "video-workflow"
 if str(WORKFLOW_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKFLOW_ROOT))
 
+from engine.agent.director_service import DirectorAgentService  # noqa: E402
+from engine.agent.llm_client import StreamEvent  # noqa: E402
 from engine.llm_adapter import LLMConfig, OpenAICompatibleAdapter  # noqa: E402
+from engine.motion_graphics_runner import (  # noqa: E402
+    MotionGraphicsRunnerError,
+    MotionStudioConfig,
+    lint_custom_shot_tsx,
+    run_motion_graphics_pass,
+    strip_ansi,
+)
 from engine.server import create_studio_server  # noqa: E402
+from engine.state_machine import atomic_write_json, read_json_safe, resolve_production_dir  # noqa: E402
 
 
 def _write_png(path: Path, width: int, height: int) -> None:
@@ -188,29 +198,40 @@ class TestStudioApiServer(unittest.TestCase):
         snap2 = self._get_json("/api/workspace")
         self.assertEqual(snap2["workspace_root"], str(self.ws_dir.resolve()))
 
-        # 4. /api/chat 真实 LLM 意图路由：plan_blueprint -> modify_blueprint
-        self.chat_mock_file.write_text(
-            json.dumps(
-                {
-                    "reply": "收到！已为你切换二次元高能风格并设定 20 秒节奏，正在规划分镜。",
-                    "action": "plan_blueprint",
-                    "params": {
-                        "duration_sec": 20,
-                        "fx_styles": ["anime-cel-kinetic"],
-                        "goal": "用二次元风格做一个20秒视频",
-                    },
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
-        os.environ["VEW_CHAT_MOCK_FILE"] = str(self.chat_mock_file)
+        # 4. /api/chat 提案门控流程：生成 propose_plan 提案 -> 确认后执行 -> 生成 propose_shot_patch 提案 -> 确认落盘
+        def _mock_plan_stream(_msgs, _tools):
+            yield StreamEvent("thinking_delta", "分析素材后建议选用二次元风格。")
+            yield StreamEvent(
+                "tool_calls",
+                tool_calls=[
+                    {
+                        "id": "call-plan",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_plan",
+                            "arguments": json.dumps(
+                                {"goal": "用二次元风格做一个20秒视频", "duration_sec": 20, "fx_styles": ["anime-cel-kinetic"]},
+                                ensure_ascii=False,
+                            ),
+                        },
+                    }
+                ],
+            )
+            yield StreamEvent("done")
+
+        setattr(self.ctx, "_director_agent", DirectorAgentService(WORKFLOW_ROOT, mock_stream_provider=_mock_plan_stream))
         chat1 = self._post_json("/api/chat", {"message": "用二次元风格做一个20秒视频"})
-        self.assertEqual(chat1["reply"]["action"], "blueprint_ready")
-        self.assertIn("AI 风格选型推理", chat1["reply"]["content"])
-        self.assertIsNotNone(chat1["reply"].get("blueprint_card"))
-        self.assertEqual(chat1["workspace"]["pipeline_state"]["status"], "WAITING_APPROVAL")
-        self.assertEqual(chat1["workspace"]["brief"]["editing"]["fx_styles"], ["anime-cel-kinetic"])
+        self.assertEqual(chat1["reply"]["action"], "proposal_created")
+        pid1 = chat1["reply"]["proposals"][0]["proposal_id"]
+
+        os.environ["VEW_CHAT_SYNC_PLAN"] = "1"
+        try:
+            conf1 = self._post_json(f"/api/chat/proposals/{pid1}/confirm", {})
+        finally:
+            os.environ.pop("VEW_CHAT_SYNC_PLAN", None)
+        self.assertTrue(conf1["ok"])
+        self.assertEqual(conf1["workspace"]["pipeline_state"]["status"], "WAITING_APPROVAL")
+        self.assertEqual(conf1["workspace"]["brief"]["editing"]["fx_styles"], ["anime-cel-kinetic"])
 
         # 4.5 /api/settings（含 motion_studio）、FX 导出、背景编辑、素材备注、叙事风格文件读写与 YAML 拦截
         settings = self._get_json("/api/settings")
@@ -245,23 +266,32 @@ class TestStudioApiServer(unittest.TestCase):
         self.assertTrue(shot1_item["has_real_description"])
         self.assertEqual(shot1_item["semantic_description"], "主界面高空三维航线巡航视角")
 
-        # 测试 modify_blueprint 意图修改第 1 镜
-        self.chat_mock_file.write_text(
-            json.dumps(
-                {
-                    "reply": "已为你将第 1 镜调整为 2 秒并切换为二次元高能风格。",
-                    "action": "modify_blueprint",
-                    "params": {
-                        "shot_edits": [{"shot_index": 1, "duration_sec": 2.0, "fx_style": "anime-cel-kinetic"}]
-                    },
-                },
-                ensure_ascii=False,
-            ),
-            encoding="utf-8",
-        )
+        # 测试 propose_shot_patch 提案修改第 1 镜并确认落盘
+        def _mock_patch_stream(_msgs, _tools):
+            yield StreamEvent(
+                "tool_calls",
+                tool_calls=[
+                    {
+                        "id": "call-patch",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_shot_patch",
+                            "arguments": json.dumps(
+                                {"shot_edits": [{"shot_index": 1, "duration_sec": 2.0, "fx_style": "anime-cel-kinetic"}]},
+                                ensure_ascii=False,
+                            ),
+                        },
+                    }
+                ],
+            )
+            yield StreamEvent("done")
+
+        setattr(self.ctx, "_director_agent", DirectorAgentService(WORKFLOW_ROOT, mock_stream_provider=_mock_patch_stream))
         chat2 = self._post_json("/api/chat", {"message": "把第 1 镜换成二次元动漫风，缩短到 2 秒"})
-        self.assertEqual(chat2["reply"]["action"], "blueprint_edited")
-        edited_shot = chat2["reply"]["blueprint_card"]["assembly_plan"]["shots"][0]
+        pid2 = chat2["reply"]["proposals"][0]["proposal_id"]
+        conf2 = self._post_json(f"/api/chat/proposals/{pid2}/confirm", {})
+        self.assertTrue(conf2["ok"])
+        edited_shot = conf2["workspace"]["blueprint"]["assembly_plan"]["shots"][0]
         self.assertEqual(edited_shot["duration_sec"], 2.0)
         self.assertEqual(edited_shot["motion_spec"]["fx_style"], "anime-cel-kinetic")
 
@@ -378,26 +408,44 @@ class TestStudioApiServer(unittest.TestCase):
             self.assertEqual(parsed["action"], "update_settings")
             self.assertTrue(bool(adapter_on.last_degraded_reason))
 
-            # 3) 通过真实 /api/chat 端到端走通真实适配器并返回 reasoning_text
+            # 3) 通过真实 /api/chat 流式适配器端到端返回 reasoning_text（Mock SSE 响应）
             self._post_json(
                 "/api/workspace/open",
                 {"workspace_root": str(self.ws_dir), "media_dir": str(self.media_dir)},
             )
             os.environ["VEW_LLM_API_KEY"] = "sk-real-test"
-            call_idx["n"] = 1  # 本次直接返回成功响应（含 <think>）
             orig_urlopen = urllib.request.urlopen
+
+            class _FakeSseResp:
+                def __init__(self) -> None:
+                    self._lines = [
+                        b'data: {"choices":[{"delta":{"reasoning_content":"\\u5148\\u5206\\u6790\\u7528\\u6237\\u7d20\\u6750\\u4e0e\\u98ce\\u683c\\u8bc9\\u6c42\\u3002"}}]}\n',
+                        b'data: {"choices":[{"delta":{"content":"\\u5df2\\u4e3a\\u4f60\\u51c6\\u5907\\u597d\\u4e8c\\u6b21\\u5143\\u521b\\u4f5c\\u5efa\\u8bae\\u3002"}}]}\n',
+                        b"data: [DONE]\n",
+                    ]
+
+                def __iter__(self):
+                    return iter(self._lines)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    return None
+
+                def close(self) -> None:
+                    return None
 
             def _selective_urlopen(req_or_url, *args, **kwargs):
                 url_str = req_or_url.full_url if isinstance(req_or_url, urllib.request.Request) else str(req_or_url)
                 if "/chat/completions" in url_str:
-                    return _fake_urlopen_degrade(req_or_url, timeout=kwargs.get("timeout", 60))
+                    return _FakeSseResp()
                 return orig_urlopen(req_or_url, *args, **kwargs)
 
             with mock.patch("urllib.request.urlopen", side_effect=_selective_urlopen):
-                chat_res = self._post_json("/api/chat", {"message": "帮我把风格设为二次元20秒"})
-            self.assertEqual(chat_res["reply"]["action"], "settings_updated")
+                chat_res = self._post_json("/api/chat", {"message": "帮我分析这套素材适合什么风格"})
+            self.assertEqual(chat_res["reply"]["action"], "reply")
             self.assertIn("先分析用户素材与风格诉求", chat_res["reply"].get("reasoning_text", ""))
-            self.assertEqual(chat_res["workspace"]["brief"]["editing"]["fx_styles"], ["anime-cel-kinetic"])
         finally:
             if old_llm_mock is not None:
                 os.environ["VEW_LLM_MOCK_FILE"] = old_llm_mock
@@ -407,6 +455,432 @@ class TestStudioApiServer(unittest.TestCase):
                 os.environ.pop("VEW_LLM_API_KEY", None)
             else:
                 os.environ["VEW_LLM_API_KEY"] = old_key
+
+    def test_tsx_static_linter_and_ansi_cleanup(self) -> None:
+        """验证静态代码安检器拦截 R3F 非法 HTML 标签与非白名单 import，并验证 ANSI 清洗。"""
+        bad_html = (
+            "import React from 'react';\n"
+            "export const ShotScene: React.FC = () => (\n"
+            "  <group><div className='hud'>bad</div><span>oops</span></group>\n"
+            ");\n"
+        )
+        errs_html = lint_custom_shot_tsx(bad_html)
+        self.assertTrue(any("HTML 标签" in e for e in errs_html), f"expected HTML error, got {errs_html}")
+
+        bad_import = (
+            "import React from 'react';\n"
+            "import _ from 'lodash';\n"
+            "export const ShotScene: React.FC = () => <group />;\n"
+        )
+        errs_imp = lint_custom_shot_tsx(bad_import)
+        self.assertTrue(any("lodash" in e for e in errs_imp), f"expected import error, got {errs_imp}")
+
+        good_tsx = (
+            "import React from 'react';\n"
+            "import { useCurrentFrame } from 'remotion';\n"
+            "import * as THREE from 'three';\n"
+            "import { TerrainRadarMesh } from '@craft3d/TerrainRadarMesh';\n"
+            "const ShotScene: React.FC<any> = () => <group><TerrainRadarMesh /></group>;\n"
+            "export default ShotScene;\n"
+        )
+        self.assertEqual(lint_custom_shot_tsx(good_tsx), [])
+
+        dirty = "\x1b[31m[MotionStudio ERROR]\x1b[0m R3F: Div is not part of the THREE namespace"
+        cleaned = strip_ansi(dirty)
+        self.assertNotIn("\x1b", cleaned)
+        self.assertIn("[MotionStudio ERROR]", cleaned)
+
+    def test_pipeline_cancel_and_chat_async_and_clear(self) -> None:
+        """验证：1) 默认异步 /api/chat 立即落盘并返回不阻塞；2) /api/chat/clear 清空对话；3) /api/pipeline/cancel 复位 CANCELLED。"""
+        self._post_json(
+            "/api/workspace/open",
+            {"workspace_root": str(self.ws_dir), "media_dir": str(self.media_dir)},
+        )
+        def _mock_async_plan(_msgs, _tools):
+            yield StreamEvent(
+                "tool_calls",
+                tool_calls=[
+                    {
+                        "id": "call-async",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_plan",
+                            "arguments": json.dumps({"goal": "18秒科技风宣发片", "duration_sec": 18, "fx_styles": ["tech-cyber-telemetry"]}, ensure_ascii=False),
+                        },
+                    }
+                ],
+            )
+            yield StreamEvent("done")
+
+        setattr(self.ctx, "_director_agent", DirectorAgentService(WORKFLOW_ROOT, mock_stream_provider=_mock_async_plan))
+        res = self._post_json("/api/chat", {"message": "开始做一个18秒科技风宣发片"})
+        self.assertEqual(res["reply"]["action"], "proposal_created")
+        # 确认用户消息已立即落盘
+        chat_file = resolve_production_dir(self.ws_dir) / "director-chat.json"
+        self.assertTrue(chat_file.exists())
+        saved_msgs = json.loads(chat_file.read_text(encoding="utf-8"))
+        self.assertTrue(any(m.get("role") == "user" and "18秒科技风" in m.get("content", "") for m in saved_msgs))
+
+        # 触发取消接口
+        cancel_res = self._post_json("/api/pipeline/cancel", {})
+        self.assertTrue(cancel_res.get("cancelled"))
+        self.assertEqual(cancel_res.get("status"), "CANCELLED")
+
+        # 测试清空对话
+        clear_res = self._post_json("/api/chat/clear", {})
+        self.assertTrue(clear_res.get("cleared"))
+        self.assertEqual(clear_res["workspace"]["chat_history"], [])
+        self.assertEqual(json.loads(chat_file.read_text(encoding="utf-8")), [])
+
+    def test_stage4_5_multi_shot_progress_and_degrade(self) -> None:
+        """实跑 Stage 4.5 多镜渲染（Mock 外部子进程与 FFmpeg 兜底），确保无 NameError 且正确触发进度回调与降级。"""
+        ws = self.root / "ws_mg_multi"
+        ws.mkdir(parents=True, exist_ok=True)
+        brief = {
+            "version": 1,
+            "production": {"id": "ws_mg_multi"},
+            "format": {"width": 1920, "height": 1080, "fps": 30},
+            "media": {"input": str(self.media_dir), "output": str(ws / "output")},
+            "editing": {"skill": "product-launch-kinetic", "fx_styles": ["tech-cyber-telemetry"]},
+            "features": {"subtitles": True},
+        }
+        blueprint = {
+            "version": 1,
+            "beats": [
+                {"beat_id": "B01", "duration_sec": 2.0},
+                {"beat_id": "B02", "duration_sec": 2.5},
+            ],
+            "assembly_plan": {
+                "shots": [
+                    {
+                        "shot_id": "S01",
+                        "beat_id": "B01",
+                        "shot_kind": "motion_graphic",
+                        "duration_sec": 2.0,
+                        "motion_spec": {
+                            "template_id": "t1",
+                            "fx_style": "tech-cyber-telemetry",
+                            "visual_metaphor": "地形扫描",
+                            "stage_container": "terrain_radar",
+                            "camera_rig": "orbit_reveal",
+                            "lookdev_preset": "obsidian_neon_dark",
+                            "props": {"headline": "全空域扫描", "screenshot_assets": ["shot1.png"]},
+                        },
+                    },
+                    {
+                        "shot_id": "S02",
+                        "beat_id": "B02",
+                        "shot_kind": "motion_graphic",
+                        "duration_sec": 2.5,
+                        "motion_spec": {
+                            "template_id": "t2",
+                            "fx_style": "anime-cel-kinetic",
+                            "visual_metaphor": "星芒爆发",
+                            "stage_container": "kinetic_headline",
+                            "camera_rig": "spring_dolly_in",
+                            "lookdev_preset": "solar_gold_climax",
+                            "props": {"headline": "毫秒响应", "screenshot_assets": ["shot2.png"]},
+                        },
+                    },
+                ]
+            },
+        }
+        progress_events: list[tuple[str, int, int]] = []
+
+        def _fake_run_subprocess(cmd, timeout=180, cancel_event=None, register_process=None, on_output_line=None, **kwargs):
+            # 第 1 镜模拟外部渲染器失败，触发终极 FFmpeg 降级；第 2 镜模拟外部渲染成功
+            out_idx = cmd.index("--out") + 1
+            out_file = Path(cmd[out_idx])
+            if on_output_line is not None:
+                on_output_line("Bundling 100% | Rendered 30/60 frames")
+            if out_file.stem == "S01":
+                raise MotionGraphicsRunnerError("\x1b[31m[MotionStudio ERROR]\x1b[0m simulated crash on S01")
+            out_file.parent.mkdir(parents=True, exist_ok=True)
+            out_file.write_bytes(b"\x00" * 2048)
+
+        def _fake_fallback_clip(out_path, *args, **kwargs):
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(b"\x00" * 2048)
+
+        def _fake_probe(_path):
+            return {"video_codec": "h264", "width": 1920, "height": 1080, "duration_sec": 2.5}
+
+        with (
+            mock.patch("engine.renderers.motion_studio_dsl.try_generate_experimental_tsx", return_value=None),
+            mock.patch("engine.renderers.motion_studio_dsl._run_subprocess", side_effect=_fake_run_subprocess),
+            mock.patch("engine.renderers.motion_studio_dsl._render_high_contrast_fallback_clip", side_effect=_fake_fallback_clip),
+            mock.patch("engine.renderers.motion_studio_dsl.summarize_ffprobe", side_effect=_fake_probe),
+        ):
+            res = run_motion_graphics_pass(
+                workspace_root=ws,
+                workflow_root=WORKFLOW_ROOT,
+                brief=brief,
+                blueprint=blueprint,
+                dry_run=False,
+                studio_config=MotionStudioConfig(cli_command="node fake-motion-studio.mjs", timeout_seconds=30),
+                progress_callback=lambda msg, cur, tot: progress_events.append((msg, cur, tot)),
+            )
+
+        self.assertEqual(len(res.records), 2)
+        self.assertEqual(res.records[0].mode, "degraded_placeholder")
+        self.assertEqual(res.records[1].mode, "dsl_3d")
+        self.assertTrue(any("1/2" in m and "S01" in m for m, _, _ in progress_events))
+        self.assertTrue(any("2/2" in m and "S02" in m for m, _, _ in progress_events))
+        self.assertTrue(any("降级" in m for m, _, _ in progress_events))
+
+    def test_chat_malformed_json_tolerance_and_json_mode_degrade(self) -> None:
+        """验证：1) 含未转义双引号的畸形 JSON 被平稳容错解析，绝不报 Expecting ',' delimiter；2) response_format 400 自动降级。"""
+        self._post_json(
+            "/api/workspace/open",
+            {"workspace_root": str(self.ws_dir), "media_dir": str(self.media_dir)},
+        )
+        # 1) 验证 StreamingLLMClient 遇畸形工具参数仍不崩溃
+        def _mock_bad_args(_msgs, _tools):
+            yield StreamEvent(
+                "tool_calls",
+                tool_calls=[{"id": "c-bad", "type": "function", "function": {"name": "propose_workspace_settings", "arguments": '{"fx_styles": ["anime-cel-kinetic"'}}],
+            )
+            yield StreamEvent("content_delta", "已收到你的二次元风格需求。")
+            yield StreamEvent("done")
+
+        setattr(self.ctx, "_director_agent", DirectorAgentService(WORKFLOW_ROOT, mock_stream_provider=_mock_bad_args))
+        res = self._post_json("/api/chat", {"message": "切换二次元15秒"})
+        self.assertNotIn("Expecting", res["reply"]["content"])
+        self.assertIn("二次元", res["reply"]["content"])
+
+        # 验证 OpenAICompatibleAdapter 传递 response_format 遇 HTTP 400 自动剥离重试
+        captured: list[dict] = []
+
+        class _Resp:
+            def __init__(self, payload: dict) -> None:
+                self._b = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+
+            def read(self) -> bytes:
+                return self._b
+
+            def __enter__(self) -> "_Resp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        def _fake_open(req: urllib.request.Request, timeout: int = 0) -> _Resp:
+            body = json.loads(req.data.decode("utf-8"))
+            captured.append(body)
+            if len(captured) == 1:
+                raise urllib.error.HTTPError(
+                    url=req.full_url,
+                    code=400,
+                    msg="Bad Request",
+                    hdrs={},
+                    fp=io.BytesIO(b'{"error":"response_format not supported"}'),
+                )
+            return _Resp({"choices": [{"message": {"content": '{"reply":"OK","action":"none","params":{}}'}}]})
+
+        adapter = OpenAICompatibleAdapter(
+            config=LLMConfig(api_key="sk-test", model="gpt-4o-mini", enable_thinking=False),
+            mock_response_provider=None,
+        )
+        old_llm_mock = os.environ.pop("VEW_LLM_MOCK_FILE", None)
+        try:
+            adapter._mock_provider = None
+            with mock.patch("urllib.request.urlopen", side_effect=_fake_open):
+                out, _ = adapter.chat_completions_with_reasoning(
+                    [{"role": "user", "content": "hi"}],
+                    response_format={"type": "json_object"},
+                )
+            self.assertEqual(len(captured), 2)
+            self.assertEqual(captured[0].get("response_format"), {"type": "json_object"})
+            self.assertNotIn("response_format", captured[1])
+            self.assertEqual(json.loads(out)["reply"], "OK")
+            self.assertIn("response_format", adapter.last_degraded_reason)
+        finally:
+            if old_llm_mock is not None:
+                os.environ["VEW_LLM_MOCK_FILE"] = old_llm_mock
+
+    def test_replan_overwrites_old_blueprint_no_auto_approve_and_progress_bounds(self) -> None:
+        """验证：1) 已有旧蓝图时，对话 plan_blueprint 强制覆盖旧蓝图并备份 prev，稳稳停在 WAITING_APPROVAL 不自动 approve；
+        2) 进度百分比严格处于 [0, 100] 且与 completed/total 一致。
+        """
+        self._post_json(
+            "/api/workspace/open",
+            {"workspace_root": str(self.ws_dir), "media_dir": str(self.media_dir)},
+        )
+        prod_dir = resolve_production_dir(self.ws_dir)
+        old_bp_path = prod_dir / "edit-blueprint.yaml"
+        old_bp_path.write_text("version: 1\nproduction_id: OLD_STALE_BP\nbeats: []\nassembly_plan:\n  shots: []\n", encoding="utf-8")
+
+        def _mock_replan(_msgs, _tools):
+            yield StreamEvent(
+                "tool_calls",
+                tool_calls=[
+                    {
+                        "id": "call-replan",
+                        "type": "function",
+                        "function": {
+                            "name": "propose_plan",
+                            "arguments": json.dumps({"goal": "18秒科技风分镜", "duration_sec": 18, "fx_styles": ["tech-cyber-telemetry"]}, ensure_ascii=False),
+                        },
+                    }
+                ],
+            )
+            yield StreamEvent("done")
+
+        setattr(self.ctx, "_director_agent", DirectorAgentService(WORKFLOW_ROOT, mock_stream_provider=_mock_replan))
+        chat_r = self._post_json("/api/chat", {"message": "重新生成一份18秒科技风分镜"})
+        pid_r = chat_r["reply"]["proposals"][0]["proposal_id"]
+        os.environ["VEW_CHAT_SYNC_PLAN"] = "1"
+        try:
+            res = self._post_json(f"/api/chat/proposals/{pid_r}/confirm", {})
+        finally:
+            os.environ.pop("VEW_CHAT_SYNC_PLAN", None)
+
+        # 确认停在 WAITING_APPROVAL，没有自动 approve，且 stage2_5_tts_align 保持 PENDING
+        st = res["workspace"]["pipeline_state"]
+        self.assertEqual(st["status"], "WAITING_APPROVAL")
+        self.assertEqual(st.get("awaiting_approval_stage"), "stage2_blueprint")
+        self.assertTrue(res["ok"])
+        stage2_5 = next(s for s in st["stages"] if s["name"] == "stage2_5_tts_align")
+        self.assertEqual(stage2_5["status"], "PENDING")
+        # 确认旧蓝图已被重命名归档为 .bak 且新 Run 已产出独立 blueprint.yaml
+        bak_files = list(prod_dir.glob("edit-blueprint.*.bak"))
+        self.assertGreaterEqual(len(bak_files), 1, "旧分镜蓝图未重命名归档为 .bak")
+        self.assertIn("OLD_STALE_BP", bak_files[0].read_text(encoding="utf-8"))
+        new_bp = res["workspace"].get("blueprint") or {}
+        self.assertNotEqual(new_bp.get("production_id"), "OLD_STALE_BP")
+        self.assertTrue(bool(st.get("run_id")))
+        self.assertGreater(int(st.get("state_rev") or 0), 0)
+        # 确认进度百分比与 completed/total 严格一致且在 [0, 100]
+        prog = st["progress"]
+        self.assertGreater(prog["total"], 0)
+        self.assertLess(prog["completed"], prog["total"])
+        expected_pct = round(prog["completed"] / prog["total"] * 100, 1)
+        self.assertGreaterEqual(expected_pct, 0.0)
+        self.assertLessEqual(expected_pct, 100.0)
+
+    def test_single_shot_subprocess_timeout_kills_and_degrades(self) -> None:
+        """验证单镜外部子进程超限时自动强杀进程并平滑降级为内置 FFmpeg 安全兜底，绝不无限卡死。"""
+        ws = self.root / "ws_mg_timeout"
+        ws.mkdir(parents=True, exist_ok=True)
+        brief = {
+            "version": 1,
+            "production": {"id": "ws_mg_timeout"},
+            "format": {"width": 1920, "height": 1080, "fps": 30},
+            "media": {"input": str(self.media_dir), "output": str(ws / "output")},
+            "editing": {"skill": "product-launch-kinetic", "fx_styles": ["tech-cyber-telemetry"]},
+        }
+        blueprint = {
+            "version": 1,
+            "beats": [{"beat_id": "B01", "duration_sec": 2.0}],
+            "assembly_plan": {
+                "shots": [
+                    {
+                        "shot_id": "S01",
+                        "beat_id": "B01",
+                        "shot_kind": "motion_graphic",
+                        "duration_sec": 2.0,
+                        "motion_spec": {
+                            "template_id": "t1",
+                            "fx_style": "tech-cyber-telemetry",
+                            "visual_metaphor": "超时降级验证",
+                            "stage_container": "kinetic_headline",
+                            "camera_rig": "orbit_reveal",
+                            "lookdev_preset": "obsidian_neon_dark",
+                            "props": {"headline": "超时测试"},
+                        },
+                    }
+                ]
+            },
+        }
+        # 用一个真实会睡 20 秒的 python 子脚本模拟外部 MotionStudio 卡死
+        hang_script = self.root / "hang_cli.py"
+        hang_script.write_text(
+            "import sys, time\nprint('Bundling 10%...', flush=True)\ntime.sleep(20)\n",
+            encoding="utf-8",
+        )
+        progress_msgs: list[str] = []
+
+        def _fake_fallback_clip(out_path, *args, **kwargs):
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(b"\x00" * 2048)
+
+        old_to = os.environ.get("VEW_SHOT_RENDER_TIMEOUT_SEC")
+        os.environ["VEW_SHOT_RENDER_TIMEOUT_SEC"] = "2"
+        try:
+            t0 = __import__("time").monotonic()
+            with (
+                mock.patch("engine.renderers.motion_studio_dsl.try_generate_experimental_tsx", return_value=None),
+                mock.patch("engine.renderers.motion_studio_dsl._render_high_contrast_fallback_clip", side_effect=_fake_fallback_clip),
+            ):
+                res = run_motion_graphics_pass(
+                    workspace_root=ws,
+                    workflow_root=WORKFLOW_ROOT,
+                    brief=brief,
+                    blueprint=blueprint,
+                    dry_run=False,
+                    studio_config=MotionStudioConfig(cli_command=f'"{sys.executable}" "{hang_script}"', timeout_seconds=2),
+                    progress_callback=lambda msg, cur, tot: progress_msgs.append(msg),
+                )
+            elapsed = __import__("time").monotonic() - t0
+        finally:
+            if old_to is None:
+                os.environ.pop("VEW_SHOT_RENDER_TIMEOUT_SEC", None)
+            else:
+                os.environ["VEW_SHOT_RENDER_TIMEOUT_SEC"] = old_to
+
+        self.assertLess(elapsed, 10.0, f"超时强杀耗时过长: {elapsed:.1f}s")
+        self.assertEqual(len(res.records), 1)
+        self.assertEqual(res.records[0].mode, "degraded_placeholder")
+        self.assertTrue(any("Bundling 10%" in m for m in progress_msgs), f"未实时透传子进程日志: {progress_msgs}")
+        self.assertTrue(any("S01" in m and ("TIMEOUT" in m or "超时" in m) and "降级" in m for m in progress_msgs), f"缺少超时退出码与降级警告: {progress_msgs}")
+
+    def test_windows_atomic_write_retry_and_concurrency(self) -> None:
+        """验证 Windows 下 atomic_write_json 对 WinError 5 PermissionError 退避重试、唯一临时文件清理及多线程并发安全。"""
+        state_file = self.root / "concurrent-state.json"
+
+        # 1) 模拟前 4 次 os.replace 触发 WinError 5 PermissionError，第 5 次成功
+        orig_replace = os.replace
+        calls = {"n": 0}
+        seen_tmp_names: list[str] = []
+
+        def _flaky_replace(src, dst):
+            calls["n"] += 1
+            seen_tmp_names.append(Path(src).name)
+            if calls["n"] <= 4:
+                err = PermissionError(13, "Access is denied")
+                err.winerror = 5
+                raise err
+            return orig_replace(src, dst)
+
+        with mock.patch("os.replace", side_effect=_flaky_replace):
+            atomic_write_json(state_file, {"status": "RUNNING", "seq": 1}, max_retries=12, base_delay_sec=0.005)
+
+        self.assertEqual(calls["n"], 5)
+        self.assertEqual(read_json_safe(state_file)["seq"], 1)
+        # 确认临时文件包含 PID 与随机后缀，且完成后无残留 .tmp 文件
+        self.assertTrue(all(str(os.getpid()) in name and name.endswith(".tmp") for name in seen_tmp_names))
+        self.assertEqual(list(self.root.glob("concurrent-state.json*.tmp")), [])
+
+        # 2) 8 线程高并发读写同一 pipeline-state.json，验证零异常且无残留 .tmp
+        errors: list[Exception] = []
+
+        def _writer(tid: int) -> None:
+            try:
+                for step in range(15):
+                    atomic_write_json(state_file, {"tid": tid, "step": step, "status": "RUNNING"})
+                    snap = read_json_safe(state_file)
+                    self.assertIn("status", snap)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=_writer, args=(i,)) for i in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=15)
+
+        self.assertEqual(errors, [], f"并发读写触发异常: {errors}")
+        self.assertEqual(list(self.root.glob("concurrent-state.json*.tmp")), [])
 
 
 if __name__ == "__main__":

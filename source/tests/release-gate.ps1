@@ -52,6 +52,11 @@ function Run-PreBuild {
     Invoke-TestScript (Join-Path $Tests 'production-final-artifact-gate.ps1') 'production-final-artifact-gate'
     Invoke-TestScript (Join-Path $Tests 'production-subtitle-stroke-unblock.ps1') 'production-subtitle-stroke-unblock'
     Invoke-TestScript (Join-Path $Tests 'production-continuous-execution.ps1') 'production-continuous-execution'
+
+    $archGate = Join-Path $ProjectRoot 'scripts\check-architecture-gates.py'
+    if (-not (Test-Path -LiteralPath $archGate)) { throw "Missing architecture gate script: $archGate" }
+    & python $archGate
+    if ($LASTEXITCODE -ne 0) { throw "check-architecture-gates failed (exit $LASTEXITCODE)" }
 }
 
 function Run-PostBuild {

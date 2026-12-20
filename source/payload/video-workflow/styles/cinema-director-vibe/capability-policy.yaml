@@ -1,0 +1,119 @@
+schema_version: 1
+style_id: product-launch-kinetic
+
+# L2 → L1 bridge. Logical Capability IDs only — no Runtime names.
+# Fallback entries MUST include semantic degradation metadata (Stage 08D.1).
+
+visual:
+  asset_selection:
+    required: [visual.select_asset]
+    criticality: REQUIRED
+
+  static_framing:
+    required: [visual.reframe.static]
+    criticality: REQUIRED
+
+  camera_choreography:
+    preferred: [visual.motion.push_in, visual.motion.pan]
+    fallback:
+      visual.motion.push_in:
+        - target: visual.reframe.static
+          effect_preservation: partial
+          degradation_level: medium
+          style_impact: static punch-in crop replaces continuous spring dolly energy
+          reason: animated push-in AVAILABLE_UNVERIFIED; static reframe VERIFIED
+      visual.motion.pan:
+        - target: visual.reframe.static
+          effect_preservation: low
+          degradation_level: high
+          style_impact: loses continuous lateral sweep; falls back to staged static crop
+          reason: animated pan AVAILABLE_UNVERIFIED; static reframe VERIFIED
+    criticality: PREFERRED
+
+  speed_ramping:
+    preferred: [visual.motion.speed_change]
+    criticality: PREFERRED
+
+graphics:
+  procedural_motion:
+    preferred: [graphics.motion.render_clip, graphics.ui_showcase.animate]
+    fallback:
+      graphics.motion.render_clip:
+        - target: visual.reframe.static
+          effect_preservation: partial
+          degradation_level: medium
+          style_impact: deterministic high-contrast motion placeholder or static crop replaces external studio render
+          reason: external MotionStudio renderer AVAILABLE_UNVERIFIED; fallback preserves timing and visual framing
+      graphics.ui_showcase.animate:
+        - target: visual.reframe.static
+          effect_preservation: partial
+          degradation_level: medium
+          style_impact: static framed UI screenshot with crop focus replaces 3D animated stage showcase
+          reason: external 3D UI showcase renderer AVAILABLE_UNVERIFIED; static reframe VERIFIED
+    criticality: PREFERRED
+
+edit:
+  hard_cut:
+    required: [edit.cut]
+    criticality: REQUIRED
+
+  dissolve_transition:
+    preferred: [edit.transition.cross_dissolve]
+    fallback:
+      edit.transition.cross_dissolve:
+        - target: edit.transition.basic
+          effect_preservation: high
+          degradation_level: low
+          style_impact: crisp hard/match cut preserves kinetic punch when dissolve route unavailable
+          reason: hard cut is natural primary grammar for launch films
+    criticality: PREFERRED
+
+subtitle:
+  semantic_cues:
+    required: [subtitle.segment.semantic, subtitle.render.basic]
+    criticality: REQUIRED
+
+  keyword_emphasis:
+    optional: [subtitle.style.keyword_emphasis]
+    criticality: OPTIONAL
+
+audio:
+  voice:
+    required: [audio.voice.place]
+    criticality: REQUIRED
+
+  music_bed:
+    optional: [audio.music.place, audio.music.crossfade]
+    criticality: OPTIONAL
+
+  music_under_voice:
+    preferred: [audio.music.duck]
+    fallback:
+      audio.music.duck:
+        - target: audio.music.level_under_voice
+          effect_preservation: high
+          degradation_level: low
+          style_impact: maintains voice clarity over launch soundtrack without dynamic ducking envelope
+          reason: auto ducking UNKNOWN; pre-attenuation route VERIFIED
+    criticality: PREFERRED
+
+  tactile_sfx:
+    preferred: [audio.sfx.place]
+    fallback:
+      audio.sfx.place:
+        - target: audio.music.place
+          effect_preservation: low
+          degradation_level: medium
+          style_impact: soundtrack carries rhythmic accents when discrete tactile SFX placement is unavailable
+          reason: discrete SFX placement AVAILABLE_UNVERIFIED; music placement VERIFIED
+    criticality: PREFERRED
+
+color:
+  lookdev:
+    preferred: [color.primary_balance, color.look.apply]
+    criticality: PREFERRED
+
+qa:
+  deliverable:
+    required: [qa.final_artifact, qa.visual.frame]
+    criticality: REQUIRED

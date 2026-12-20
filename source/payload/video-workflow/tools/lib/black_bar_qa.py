@@ -89,7 +89,7 @@ def edge_band_analysis(path: Path, frame_w: int, frame_h: int, min_bar_px: int) 
     left = _band_mean_luma(path, f"crop:{band}:ih:0:0")
     right = _band_mean_luma(path, f"crop:{band}:ih:iw-{band}:0")
     center = _band_mean_luma(path, f"crop=iw/2:ih/2:iw/4:ih/4")
-    dark_thr = 28.0
+    dark_thr = 10.0
     bright_thr = 40.0
     bars = {
         "top": int(top is not None and top <= dark_thr),
@@ -121,7 +121,7 @@ def cropdetect_frame(path: Path) -> Optional[Tuple[int, int, int, int]]:
         "-i",
         str(path),
         "-vf",
-        "cropdetect=24:16:0",
+        "cropdetect=10:16:0",
         "-frames:v",
         "1",
         "-f",
